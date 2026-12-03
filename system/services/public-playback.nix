@@ -42,12 +42,12 @@ let
   };
 in {
   systemd.tmpfiles.rules = [
-    "d ${private} 0700 jellyfin jellyfin -"
     "d ${public} 0755 jellyfin jellyfin -"
   ];
   systemd.services.jellyfin.preStart = lib.mkAfter ''
     dir="/var/lib/jellyfin/plugins/Playback Reporting_19.0.0.0"
     mkdir -p "$dir"
+    install -d -m700 ${private}
     install -m644 ${plugin}/*.dll "$dir/"
     if ! test -f "$dir/meta.json"; then install -m644 ${plugin}/meta.json "$dir/meta.json"; fi
     ${py} - <<'PY'
