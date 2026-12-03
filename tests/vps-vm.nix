@@ -87,7 +87,7 @@ vps.pkgs.testers.runNixOSTest {
     for attempt in range(2):
         media.rename_viewers(api, cfg, creds)
         users = api.call('/Users')
-        assert len(users) == 3
+        assert {user["Name"] for user in users} == {cfg["jellyfinAdmin"], *cfg["viewers"]}
         for name, identity in identities.items():
             user = next(u for u in users if u['Name'] == name)
             assert user['Id'] == identity

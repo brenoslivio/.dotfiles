@@ -21,7 +21,7 @@ let
   exporter = mode: {
     description = "Export public Jellyfin ${mode} for ${owner}";
     requires = [ "public-playback-login.service" ];
-    after = [ "public-playback-login.service" "jellyfin.service" ];
+    after = [ "public-playback-login.service" "media-stack-setup.service" ];
     environment.PYTHONTZPATH = "${pkgs.tzdata}/share/zoneinfo";
     serviceConfig = {
       Type = "oneshot";
