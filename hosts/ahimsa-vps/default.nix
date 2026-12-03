@@ -11,6 +11,7 @@ in {
   imports = [
     ./hardware.nix
     ../../system/services/media-stack.nix
+    ../../system/services/public-playback.nix
     ../../system/services/vps-updates.nix
   ];
 
