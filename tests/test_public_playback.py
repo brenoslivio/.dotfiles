@@ -1,4 +1,6 @@
+from email.message import Message
 import importlib.util
+import io
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -6,7 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +88,43 @@ class PublicPlaybackTest(unittest.TestCase):
         self.assertEqual(result["lastPlayedSong"]["title"], "Earlier song")
         for private in [OWNER, VIEWER, "Private", "/secret"]:
             self.assertNotIn(private, json.dumps(result))
+
+    def test_art_for_all_recent_media_and_missing_poster(self):
+        ids = {"Audio": TRACK, "Movie": MOVIE, "Episode": EPISODE}
+        album, show = UUID(int=21).hex, UUID(int=22).hex
+        class API:
+            base = "http://127.0.0.1:8096"
+            headers = {}
+            opener = Mock()
+            def call(self, path):
+                if path == "/Sessions":
+                    return []
+                typ = next(t for t in ids if "IncludeItemTypes="+t in path)
+                return {"Items": [{"Type": typ, "Id": ids[typ], "Name": typ, "ImageTags": {"Primary": "v1"},
+                                   "SeriesId": show, "SeriesPrimaryImageTag": "poster",
+                                   "AlbumId": album, "AlbumPrimaryImageTag": "album",
+                                   "UserData": {"LastPlayedDate": NOW.isoformat()}}]}
+        seen = []
+        def fetch(request, timeout):
+            seen.append(request.full_url.split("/Items/")[1].split("/")[0])
+            stream = io.BytesIO(b"\xff\xd8\xffimage\xff\xd9")
+            stream.headers = Message()
+            stream.headers["Content-Type"] = "image/jpeg"
+            return stream
+        api = API()
+        api.opener.open.side_effect = fetch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "PUBLIC", Path(tmp)), patch.dict(
+                feed.os.environ, PUBLIC_MEDIA_ORIGIN="https://media.example"):
+            value = feed.recent(api, OWNER, NOW)
+            self.assertEqual(seen, [album, MOVIE, show])
+            for key in ("lastPlayedSong", "lastPlayedMovie", "lastPlayedEpisode"):
+                url = value[key]["coverArtUrl"]
+                self.assertRegex(url, r"^https://media[.]example/art/[0-9a-f]{64}[.]jpg$")
+                self.assertTrue((Path(tmp)/"art"/url.rsplit("/", 1)[1]).is_file())
+            self.assertEqual(feed.recent(api, OWNER, NOW), value)
+            self.assertEqual(len(seen), 3)
+            api.opener.open.side_effect = TimeoutError()
+            self.assertIsNone(feed.cover_art(api, {"Type": "Movie", "Id": SHORT}))
 
     def test_failed_publish_preserves_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "PUBLIC", Path(tmp)):

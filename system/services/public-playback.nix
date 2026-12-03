@@ -22,6 +22,7 @@ let
     description = "Export public Jellyfin ${mode} for ${owner}";
     requires = [ "public-playback-login.service" ];
     after = [ "public-playback-login.service" "media-stack-setup.service" ];
+    environment.PUBLIC_MEDIA_ORIGIN = "https://${cfg.jellyfinDomain}";
     environment.PYTHONTZPATH = "${pkgs.tzdata}/share/zoneinfo";
     serviceConfig = {
       Type = "oneshot";
@@ -96,6 +97,14 @@ in {
   systemd.timers.public-playback-stats = timer "15min";
 
   services.caddy.virtualHosts.${cfg.jellyfinDomain}.extraConfig = lib.mkBefore ''
+    @playbackArt path_regexp playbackArt ^/art/[0-9a-f]{64}[.]jpg$
+    handle @playbackArt {
+      root * ${public}
+      header Content-Type image/jpeg
+      header Cache-Control "public, max-age=86400"
+      header Access-Control-Allow-Origin "https://breno.science"
+      file_server
+    }
     @playback path /stats /recent.json
     @playbackYear path_regexp playbackYear ^/stats/([0-9]{4})[.]json$
     handle @playback {

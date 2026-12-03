@@ -228,7 +228,7 @@ your UID/GID for bind-mounted files in new containers. Override with `--userns`.
 
 The VPS exports only the pinned `breno` account. The static feeds are readable without a Jellyfin login:
 
-- `https://media.breno.science/recent.json` refreshes every 30 seconds. Hide the now-playing indicator after `validUntil`. `lastPlayedSong` is Jellyfin's most recently played audio item.
+- `https://media.breno.science/recent.json` refreshes every 30 seconds. Hide the now-playing indicator after `validUntil`. `lastPlayedSong` is Jellyfin's most recently played audio item. `lastPlayedMovie` and `lastPlayedEpisode` are the most recently played entries of their kinds. Each available entry, including `nowPlaying`, has a public `coverArtUrl` for the album cover, movie poster, or series poster. A missing poster falls back to the item's own thumbnail. Missing artwork or an empty history yields `null` for the corresponding field.
 - `https://media.breno.science/stats` contains lifetime music, movie, and series totals since `trackingSince` and links to annual reports.
 - `https://media.breno.science/stats/YYYY.json` contains São Paulo calendar-year totals, monthly seconds, and the top 20 per ranking. A null month falls outside the tracking period. Reports refresh every 15 minutes and keep their previous timestamp if a refresh fails.
 
