@@ -224,6 +224,18 @@ Rootless Podman, including the `docker` compatibility command, defaults to
 `userns = "keep-id"` in `~/.config/containers/containers.conf`. This preserves
 your UID/GID for bind-mounted files in new containers. Override with `--userns`.
 
+### Public playback feeds
+
+The VPS exports only the pinned `breno` account. The static feeds are readable without a Jellyfin login:
+
+- `https://media.breno.science/recent.json` refreshes every 30 seconds. Hide the now-playing indicator after `validUntil`. `lastPlayedSong` is Jellyfin's most recently played audio item.
+- `https://media.breno.science/stats` contains lifetime music, movie, and series totals since `trackingSince` and links to annual reports.
+- `https://media.breno.science/stats/YYYY.json` contains São Paulo calendar-year totals, monthly seconds, and the top 20 per ranking. A null month falls outside the tracking period. Reports refresh every 15 minutes and keep their previous timestamp if a refresh fails.
+
+Listening time uses the plugin's recorded seconds. Music plays require 30 seconds, or the runtime of a shorter track with one second of tolerance. Artist collaborations credit each listed artist. Movie and episode sessions include resumes. Offline listening without server-reported durations is omitted. Very short tracks can end before Playback Reporting registers their session.
+
+Use `journalctl -u public-playback-recent -u public-playback-stats` to diagnose failed refreshes. Private history and cached metadata live under Jellyfin's data directory and are included in the existing encrypted VPS backups.
+
 ## Existing installation
 
 On a configured `ahimsa`, use `up` to install a CI-tested revision.

@@ -51,6 +51,18 @@ vps.pkgs.testers.runNixOSTest {
     machine.succeed("dotfiles-vps-control health | jq -e '.server_id'")
     machine.wait_for_unit("dotfiles-vps-recovery.timer")
 
+    # Exercise the installed plugin, exporter credentials and public Caddy routes.
+    machine.succeed("systemctl start public-playback-stats.service public-playback-recent.service")
+    get = "curl -fsS --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt --resolve media.breno.science:443:127.0.0.1 https://media.breno.science"
+    feed = json.loads(machine.succeed(get + "/stats"))
+    assert feed["schemaVersion"] == 1 and feed["music"]["plays"] == 0
+    year = json.loads(machine.succeed(get + feed["years"][-1]))
+    assert len(year["music"]["monthlySeconds"]) == 12
+    recent = json.loads(machine.succeed(get + "/recent.json"))
+    assert recent["nowPlaying"] is None and recent["lastPlayedSong"] is None
+    machine.succeed("test -s /var/lib/jellyfin/data/playback_reporting.db")
+    machine.succeed("test -s /var/lib/jellyfin/data/public-feeds/metadata.json")
+
     # Exercise a real account rename twice. IDs, passwords and preferences survive.
     machine.succeed("${vps.pkgs.python3}/bin/python3 - <<'PY'\n" + """
     import importlib.util, json
@@ -75,7 +87,7 @@ vps.pkgs.testers.runNixOSTest {
     for attempt in range(2):
         media.rename_viewers(api, cfg, creds)
         users = api.call('/Users')
-        assert len(users) == 3
+        assert {user["Name"] for user in users} == {cfg["jellyfinAdmin"], *cfg["viewers"]}
         for name, identity in identities.items():
             user = next(u for u in users if u['Name'] == name)
             assert user['Id'] == identity
