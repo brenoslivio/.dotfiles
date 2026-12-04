@@ -26,7 +26,7 @@
 
   networking.networkmanager.ensureProfiles.profiles.usp-openconnect = {
     connection = {
-      id = "VPN USP (OpenConnect)";
+      id = "USP";
       uuid = "97c8ef64-33a3-4b37-b099-d3b10e8d508c";
       type = "vpn";
       autoconnect = false;

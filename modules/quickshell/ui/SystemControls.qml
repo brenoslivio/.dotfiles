@@ -87,9 +87,8 @@ Row {
         Row {
             id: indicators
             anchors.centerIn: parent; spacing: 6
-            StatusIcon { visible: quick.flight.on === true; symbol: "airplane-mode" }
-            StatusIcon { visible: !quick.flight.on; symbol: quick.wifiIcon }
-            StatusIcon { visible: !quick.flight.on; symbol: quick.bluetoothIcon }
+            StatusIcon { symbol: quick.wifiIcon }
+            StatusIcon { symbol: quick.bluetoothIcon }
             StatusIcon {
                 visible: quick.brightness != null; symbol: quick.brightnessIcon
                 WheelHandler {
@@ -103,7 +102,7 @@ Row {
             StatusIcon { symbol: "system-shutdown"; color: Ink.lavender }
         }
         Accessible.name: "Quick Settings"
-        hint: quick.visible ? "" : ["Quick Settings", quick.flight.on ? "Airplane Mode on" : "",
+        hint: quick.visible ? "" : ["Quick Settings",
             quick.brightness != null ? "Brightness · " + quick.brightness + "%" : "",
             quick.battery ? "Battery · " + quick.battery.tooltip : ""].filter(Boolean).join("\n")
         selected: quick.visible

@@ -121,6 +121,7 @@ in
     vscode
     vlc
     jellyfin-desktop
+    finamp
     galaxy-buds-client
     libreoffice-qt-stable
     hunspell

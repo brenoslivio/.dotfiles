@@ -1,4 +1,6 @@
+from email.message import Message
 import importlib.util
+import io
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -6,7 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +70,25 @@ class PublicPlaybackTest(unittest.TestCase):
             self.assertEqual(movies["itemsMissingMetadata"], 1)
             self.assertEqual(original["index.json"]["series"]["topShowsByTime"][0]["uniqueEpisodes"], 1)
 
+    def test_week_rolls_over_at_sao_paulo_midnight(self):
+        def row(utc, kind, seconds):
+            return datetime.fromisoformat(utc).astimezone(feed.ZONE), TRACK, kind, seconds
+
+        rows = [row("2026-12-27T12:00:00Z", "Audio", 75),
+                row("2027-01-04T02:59:59Z", "Audio", 61),
+                row("2027-01-04T03:00:00Z", "Episode", 125),
+                row("2027-01-04T03:01:00Z", "Movie", 58)]
+        def week(utc):
+            return feed.reports(rows, {}, FIRST, datetime.fromisoformat(utc))["index.json"]["thisWeek"]
+
+        self.assertEqual(week("2027-01-04T02:59:59Z"),
+                         {"start": "2026-12-28", "end": "2027-01-03",
+                          "seconds": {"music": 61, "movies": 0, "series": 0}})
+        self.assertEqual(week("2027-01-04T03:01:00Z"),
+                         {"start": "2027-01-04", "end": "2027-01-10",
+                          "seconds": {"music": 0, "movies": 58, "series": 125}})
+        self.assertEqual(week("2027-01-11T03:00:00Z")["seconds"], {"music": 0, "movies": 0, "series": 0})
+
     def test_recent_is_user_scoped_and_allowlisted(self):
         class API:
             def call(self, path):
@@ -86,6 +107,43 @@ class PublicPlaybackTest(unittest.TestCase):
         self.assertEqual(result["lastPlayedSong"]["title"], "Earlier song")
         for private in [OWNER, VIEWER, "Private", "/secret"]:
             self.assertNotIn(private, json.dumps(result))
+
+    def test_art_for_all_recent_media_and_missing_poster(self):
+        ids = {"Audio": TRACK, "Movie": MOVIE, "Episode": EPISODE}
+        album, show = UUID(int=21).hex, UUID(int=22).hex
+        class API:
+            base = "http://127.0.0.1:8096"
+            headers = {}
+            opener = Mock()
+            def call(self, path):
+                if path == "/Sessions":
+                    return []
+                typ = next(t for t in ids if "IncludeItemTypes="+t in path)
+                return {"Items": [{"Type": typ, "Id": ids[typ], "Name": typ, "ImageTags": {"Primary": "v1"},
+                                   "SeriesId": show, "SeriesPrimaryImageTag": "poster",
+                                   "AlbumId": album, "AlbumPrimaryImageTag": "album",
+                                   "UserData": {"LastPlayedDate": NOW.isoformat()}}]}
+        seen = []
+        def fetch(request, timeout):
+            seen.append(request.full_url.split("/Items/")[1].split("/")[0])
+            stream = io.BytesIO(b"\xff\xd8\xffimage\xff\xd9")
+            stream.headers = Message()
+            stream.headers["Content-Type"] = "image/jpeg"
+            return stream
+        api = API()
+        api.opener.open.side_effect = fetch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "PUBLIC", Path(tmp)), patch.dict(
+                feed.os.environ, PUBLIC_MEDIA_ORIGIN="https://media.example"):
+            value = feed.recent(api, OWNER, NOW)
+            self.assertEqual(seen, [album, MOVIE, show])
+            for key in ("lastPlayedSong", "lastPlayedMovie", "lastPlayedEpisode"):
+                url = value[key]["coverArtUrl"]
+                self.assertRegex(url, r"^https://media[.]example/art/[0-9a-f]{64}[.]jpg$")
+                self.assertTrue((Path(tmp)/"art"/url.rsplit("/", 1)[1]).is_file())
+            self.assertEqual(feed.recent(api, OWNER, NOW), value)
+            self.assertEqual(len(seen), 3)
+            api.opener.open.side_effect = TimeoutError()
+            self.assertIsNone(feed.cover_art(api, {"Type": "Movie", "Id": SHORT}))
 
     def test_failed_publish_preserves_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "PUBLIC", Path(tmp)):

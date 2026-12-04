@@ -3,13 +3,16 @@ import argparse
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+from urllib.error import URLError
 from urllib.parse import urlencode
+from urllib.request import Request
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -93,9 +96,56 @@ def metadata(item):
     return info
 
 
-def public_item(item):
+def cover_art(api, item):
+    """Copy only a thumbnail belonging to an item in the public recent feed."""
+    primary = (item.get("Id"), (item.get("ImageTags") or {}).get("Primary"))
+    candidates = []
+    if item["Type"] == "Audio":
+        candidates.append((item.get("AlbumId"), item.get("AlbumPrimaryImageTag")))
+    elif item["Type"] == "Episode":
+        candidates.append((item.get("SeriesId"), item.get("SeriesPrimaryImageTag")))
+    candidates.append(primary)
+    directory = PUBLIC / "art"
+    for identifier, tag in candidates:
+        if not identifier:
+            continue
+        identifier = guid(identifier)
+        # Jellyfin changes the image tag when the source artwork changes.
+        name = hashlib.sha256(f"{identifier}:{tag}:v1".encode()).hexdigest() if tag else None
+        if name and (directory / (name + ".jpg")).is_file():
+            (directory / (name + ".jpg")).touch()
+        else:
+            request = Request(f"{api.base}/Items/{identifier}/Images/Primary?"
+                              "format=Jpg&maxWidth=384&maxHeight=576&quality=85", headers=api.headers)
+            try:
+                with api.opener.open(request, timeout=4) as response:
+                    data = response.read(2_000_001)
+                    if response.headers.get_content_type() != "image/jpeg" or len(data) > 2_000_000:
+                        continue
+            except (URLError, TimeoutError):
+                continue
+            if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+                continue
+            name = name or hashlib.sha256(data).hexdigest()
+            # The exporter runs with UMask=0077. Grant the static server traversal.
+            directory.mkdir(exist_ok=True)
+            directory.chmod(0o755)
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as image:
+                tmp = Path(image.name)
+                try:
+                    image.write(data)
+                    image.flush()
+                    tmp.chmod(0o644)
+                    os.replace(tmp, directory / (name + ".jpg"))
+                finally:
+                    tmp.unlink(missing_ok=True)
+        return f"{os.environ['PUBLIC_MEDIA_ORIGIN']}/art/{name}.jpg"
+    return None
+
+
+def public_item(api, item):
     info = metadata(item)
-    result = {"type": KINDS[item["Type"]], "title": info["title"]}
+    result = {"type": KINDS[item["Type"]], "title": info["title"], "coverArtUrl": cover_art(api, item)}
     for key in ("album", "albumArtist", "year", "show", "season", "episode"):
         if info.get(key) is not None:
             result[key] = info[key]
@@ -113,17 +163,20 @@ def recent(api, user, now):
     playing = None
     if own:
         s = own[0]
-        playing = public_item(s["NowPlayingItem"])
+        playing = public_item(api, s["NowPlayingItem"])
         playing["state"] = "paused" if (s.get("PlayState") or {}).get("IsPaused") else "playing"
-    query = urlencode(dict(UserId=user, IncludeItemTypes="Audio", Recursive="true", Filters="IsPlayed",
-                           SortBy="DatePlayed", SortOrder="Descending", Limit=1, EnableUserData="true"))
-    items = api.call("/Items?" + query)["Items"]
-    last = None
-    if items and items[0].get("UserData", {}).get("LastPlayedDate"):
-        last = public_item(items[0])
-        last["playedAt"] = stamp(timestamp(items[0]["UserData"]["LastPlayedDate"]))
+    last = {}
+    for typ, key in [("Audio", "lastPlayedSong"), ("Movie", "lastPlayedMovie"), ("Episode", "lastPlayedEpisode")]:
+        query = urlencode(dict(UserId=user, IncludeItemTypes=typ, Recursive="true", Filters="IsPlayed",
+                               SortBy="DatePlayed", SortOrder="Descending", Limit=1, EnableUserData="true"))
+        items = api.call("/Items?" + query)["Items"]
+        entry = None
+        if items and items[0]["Type"] == typ and items[0].get("UserData", {}).get("LastPlayedDate"):
+            entry = public_item(api, items[0])
+            entry["playedAt"] = stamp(timestamp(items[0]["UserData"]["LastPlayedDate"]))
+        last[key] = entry
     return {"schemaVersion": 1, "updatedAt": stamp(now), "validUntil": stamp(now + timedelta(seconds=90)),
-            "nowPlaying": playing, "lastPlayedSong": last}
+            "nowPlaying": playing, **last}
 
 
 def history(dbpath, user):
@@ -235,7 +288,15 @@ def reports(rows, cache, first, now):
         result[f"{year}.json"] = {**base, "year": year, "inProgress": year == today.year,
             "partialStart": first.astimezone(ZONE) > datetime(year, 1, 1, tzinfo=ZONE),
             **{kind: summarize(subset, cache, kind, year, first_day, today) for kind in KINDS.values()}}
+    week_start = today - timedelta(days=today.weekday())
+    week_seconds = dict.fromkeys(KINDS.values(), 0)
+    for started, _, item_type, seconds in rows:
+        if started.astimezone(ZONE).date() >= week_start:
+            week_seconds[KINDS[item_type]] += seconds
     result["index.json"] = {**base, "years": ["/stats/" + key for key in result],
+                            "thisWeek": {"start": week_start.isoformat(),
+                                         "end": (week_start + timedelta(days=6)).isoformat(),
+                                         "seconds": week_seconds},
                             **{kind: summarize(rows, cache, kind) for kind in KINDS.values()}}
     return result
 
@@ -268,6 +329,9 @@ def main():
     api, user = connection(args.user, args.port)
     if args.mode == "recent":
         media.atomic(PUBLIC / "recent.json", json.dumps(recent(api, user, now), ensure_ascii=False) + "\n", 0o644)
+        for image in (PUBLIC / "art").glob("*.jpg"):
+            if image.stat().st_mtime < now.timestamp() - 86400:
+                image.unlink()
         return
     first = timestamp((PRIVATE / "tracking-since").read_text().strip())
     rows = history(REPORT_DB, user)

@@ -2,11 +2,9 @@ import QtQuick
 import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Networking
 import Quickshell.Bluetooth
-import "Config.js" as Config
 import "Palette.js" as Ink
 
 PanelWindow {
@@ -14,13 +12,7 @@ PanelWindow {
     required property PanelWindow bar
     required property var state
     readonly property var battery: state.hardware.battery
-    readonly property var flight: state.hardware.airplane ?? ({})
     readonly property var display: state.display ?? ({})
-    property string radioError: ""
-    Process {
-        id: radioWriter
-        stderr: StdioCollector { onStreamFinished: popup.radioError = text.trim() }
-    }
     readonly property var brightness: state.hardware.brightness
     readonly property string brightnessIcon: "display-brightness-" + (brightness === 0 ? "off"
         : brightness < 34 ? "low" : brightness < 67 ? "medium" : "high")
@@ -38,7 +30,7 @@ PanelWindow {
             (network.signalStrength > 0.75 ? "excellent" : network.signalStrength > 0.5 ? "good"
             : network.signalStrength > 0.25 ? "ok" : "weak")
     readonly property string bluetoothIcon: !adapter?.enabled ? "bluetooth-disabled"
-        : connectedDevice ? "bluetooth-active" : "bluetooth-disconnected"
+        : connectedDevice ? "bluetooth-paired" : "bluetooth-active"
     property string page: ""
     function close() { if (state.controlPopup === popup) state.controlPopup = null }
     function back() { if (page) page = ""; else close() }
@@ -66,7 +58,6 @@ PanelWindow {
         required property string icon
         required property bool powered
         property bool canToggle: true
-        property bool canOpen: true
         signal toggled()
         signal openDetails()
         Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 58
@@ -82,7 +73,6 @@ PanelWindow {
             }
             Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 24; color: Qt.alpha(Ink.lavender, 0.24) }
             QuickChoice {
-                enabled: tile.canOpen
                 Layout.fillWidth: true; Layout.fillHeight: true; horizontalPadding: 6; padding: 3
                 text: tile.label; detail: tile.detail; trailing: "›"
                 background: Rectangle {
@@ -145,19 +135,17 @@ PanelWindow {
                         Layout.fillWidth: true; Layout.topMargin: 4; spacing: 7
                         SettingsTile {
                             label: "Wi-Fi"; icon: popup.wifiIcon
-                            powered: !popup.flight.restore && Networking.wifiEnabled
-                            canToggle: canOpen && !!popup.wifi && Networking.wifiHardwareEnabled
-                            canOpen: !popup.flight.restore && !radioWriter.running
-                            detail: popup.flight.restore ? "Airplane Mode" : !popup.wifi ? "Unavailable" : !powered ? "Off" : popup.network?.name || "Disconnected"
+                            powered: Networking.wifiEnabled
+                            canToggle: !!popup.wifi && Networking.wifiHardwareEnabled
+                            detail: !popup.wifi ? "Unavailable" : !powered ? "Off" : popup.network?.name || "Disconnected"
                             onToggled: Networking.wifiEnabled = !powered
                             onOpenDetails: popup.page = "Wi-Fi"
                         }
                         SettingsTile {
                             label: "Bluetooth"; icon: popup.bluetoothIcon
-                            powered: !popup.flight.restore && !!popup.adapter?.enabled
-                            canToggle: canOpen && !!popup.adapter && popup.adapter.state !== BluetoothAdapterState.Blocked
-                            canOpen: !popup.flight.restore && !radioWriter.running
-                            detail: popup.flight.restore ? "Airplane Mode" : !popup.adapter ? "Unavailable" : !powered ? "Off" : popup.connectedDevice?.name || "On"
+                            powered: !!popup.adapter?.enabled
+                            canToggle: !!popup.adapter && popup.adapter.state !== BluetoothAdapterState.Blocked
+                            detail: !popup.adapter ? "Unavailable" : !powered ? "Off" : popup.connectedDevice?.name || "On"
                             onToggled: popup.adapter.enabled = !powered
                             onOpenDetails: popup.page = "Bluetooth"
                         }
@@ -173,29 +161,11 @@ PanelWindow {
                             onClicked: popup.page = "Displays"
                         }
                         QuickChoice {
-                            id: airplaneTile
                             Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 58
-                            text: "Airplane Mode"; symbol: "airplane-mode"; iconDivider: true; horizontalPadding: 7
-                            current: !!popup.flight.on
-                            enabled: !!popup.flight.available && !radioWriter.running
-                            detail: radioWriter.running ? "Switching…" : current ? "On"
-                                : popup.flight.restore ? "Restore radios" : enabled ? "Off" : "Unavailable"
-                            Accessible.role: Accessible.CheckBox
-                            Accessible.checked: current
-                            background: Rectangle {
-                                radius: 9; color: airplaneTile.hovered ? Ink.selection : airplaneTile.current ? Qt.alpha(Ink.lavender, 0.16) : Ink.field
-                                border.color: airplaneTile.visualFocus ? Ink.lavender : "transparent"
-                            }
-                            onClicked: {
-                                popup.radioError = ""
-                                radioWriter.command = Config.commands.airplane.concat(popup.flight.restore ? "off" : "on")
-                                radioWriter.running = true
-                            }
+                            text: "VPN"; symbol: "network-vpn"; detail: popup.state.vpn.summary; trailing: "›"
+                            iconDivider: true; horizontalPadding: 7
+                            onClicked: popup.page = "VPN"
                         }
-                    }
-                    Text {
-                        Layout.fillWidth: true; visible: !!text
-                        text: popup.radioError; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Ink.text
                     }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 7
@@ -210,6 +180,28 @@ PanelWindow {
                             text: "Power"; detail: "Session actions"; symbol: "system-shutdown"; trailing: "›"
                             iconDivider: true; horizontalPadding: 7
                             onClicked: popup.page = "Power"
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true; visible: popup.page === "VPN"
+                    Text {
+                        Layout.fillWidth: true; visible: !!text; color: Ink.muted
+                        text: popup.state.vpn.error || (!popup.state.vpn.profiles.length ? popup.state.vpn.summary : "")
+                        wrapMode: Text.Wrap; textFormat: Text.PlainText
+                    }
+                    Repeater {
+                        model: popup.page === "VPN" ? popup.state.vpn.profiles : []
+                        QuickChoice {
+                            required property var modelData
+                            Layout.fillWidth: true; text: modelData.name
+                            current: modelData.state === "activated"
+                            enabled: !popup.state.vpn.busy && (current || modelData.state === "deactivated")
+                            detail: modelData.state === "activating" ? "Connecting…"
+                                : modelData.state === "deactivating" ? "Disconnecting…"
+                                : popup.state.vpn.pendingUuid === modelData.uuid ? "Switching…"
+                                : current ? "Connected · Click to disconnect" : "Click to connect"
+                            onClicked: popup.state.vpn.toggle(modelData)
                         }
                     }
                 }
@@ -236,6 +228,7 @@ PanelWindow {
                             device: popup.wifi
                             availableHeight: popup.wirelessPageHeight
                             onShowPrompt: scroll.contentY = 0
+                            onOpenEditor: { popup.close(); Quickshell.execDetached(Config.commands.connectionEditor) }
                         }
                     }
                 }
