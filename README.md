@@ -46,14 +46,14 @@ The notification center, power controls, and GTK menus share the Rofi palette.
 Click the Wi-Fi, Bluetooth, brightness, battery, and power group to open **Quick Settings**.
 Hover for brightness and battery percentages. Scroll over brightness to adjust the backlight. Click a wireless icon to toggle its radio or
 the name beside it to choose a network or device. **Find devices** starts a
-20-second Bluetooth scan. **Airplane Mode** blocks Wi-Fi and Bluetooth together.
-Click it again to restore their previous settings. A plane icon appears in the
-bar while the radios are blocked. Brightness, volume, and microphone gain update as you drag. Escape goes back, and clicking
+20-second Bluetooth scan. Open **VPN** next to **Displays** to connect or disconnect
+a saved VPN or WireGuard profile. The tile shows the active connection name.
+Brightness, volume, and microphone gain update as you drag. Escape goes back, and clicking
 outside closes Quick Settings.
 
 | Quick Settings | Displays |
 | --- | --- |
-| ![Airplane Mode enabled with Wi-Fi and Bluetooth controls dimmed](assets/previews/quick-settings.png) | ![Four HDMI layouts with Extend · External main selected](assets/previews/displays.png) |
+| ![Quick Settings with Wi-Fi, Bluetooth, Displays, and VPN](assets/previews/quick-settings.png) | ![Four HDMI layouts with Extend · External main selected](assets/previews/displays.png) |
 
 The battery shows **Plugged** whenever the adapter is online. Click the moon to toggle
 **Night Light**, or click its name to set the hours and daytime and nighttime

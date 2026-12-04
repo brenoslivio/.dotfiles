@@ -77,6 +77,8 @@ ShellRoot {
     property var memory: ({})
     property var cpu: ({})
     property var hardware: ({})
+    readonly property alias vpn: vpnControl
+    VpnControl { id: vpnControl }
     readonly property alias brightnessControl: brightnessWriter
     BrightnessControl { id: brightnessWriter }
     property var display: ({})
