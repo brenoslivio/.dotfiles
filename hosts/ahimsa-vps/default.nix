@@ -80,7 +80,7 @@ in {
     };
     # Retain the original paths to simplify the later database/data migration.
     root = "/srv/media-test";
-    budgetGiB = 35;
+    budgetGiB = null;
     minFreeGiB = 10;
     memoryHigh = "2500M";
     memoryMax = "3G";

@@ -30,7 +30,7 @@ PanelWindow {
             (network.signalStrength > 0.75 ? "excellent" : network.signalStrength > 0.5 ? "good"
             : network.signalStrength > 0.25 ? "ok" : "weak")
     readonly property string bluetoothIcon: !adapter?.enabled ? "bluetooth-disabled"
-        : connectedDevice ? "bluetooth-active" : "bluetooth-disconnected"
+        : connectedDevice ? "bluetooth-paired" : "bluetooth-active"
     property string page: ""
     function close() { if (state.controlPopup === popup) state.controlPopup = null }
     function back() { if (page) page = ""; else close() }
@@ -228,6 +228,7 @@ PanelWindow {
                             device: popup.wifi
                             availableHeight: popup.wirelessPageHeight
                             onShowPrompt: scroll.contentY = 0
+                            onOpenEditor: { popup.close(); Quickshell.execDetached(Config.commands.connectionEditor) }
                         }
                     }
                 }

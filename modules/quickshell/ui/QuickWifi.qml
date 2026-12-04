@@ -11,6 +11,7 @@ Column {
     required property real availableHeight
     spacing: 6
     signal showPrompt()
+    signal openEditor()
     onMessageChanged: if (message) showPrompt()
     property var selectedNetwork: null
     property var attempted: null
@@ -130,6 +131,7 @@ Column {
         id: list
         width: page.width
         height: Math.min(contentHeight, Math.max(53, page.availableHeight
+            - editor.height - page.spacing
             - (status.visible ? status.height + page.spacing : 0) - (prompt.visible ? prompt.height + page.spacing : 0)))
         clip: true; reuseItems: true; spacing: 6; boundsBehavior: Flickable.StopAtBounds
         model: ScriptModel { values: page.networks }
@@ -146,5 +148,10 @@ Column {
             enabled: !modelData.stateChanging
             onClicked: page.choose(modelData)
         }
+    }
+    QuickChoice {
+        id: editor
+        width: page.width; text: "Advanced Wi-Fi settings…"
+        onClicked: page.openEditor()
     }
 }

@@ -45,7 +45,8 @@ The notification center, power controls, and GTK menus share the Rofi palette.
 
 Click the Wi-Fi, Bluetooth, brightness, battery, and power group to open **Quick Settings**.
 Hover for brightness and battery percentages. Scroll over brightness to adjust the backlight. Click a wireless icon to toggle its radio or
-the name beside it to choose a network or device. **Find devices** starts a
+the name beside it to choose a network or device. **Wi-Fi → Advanced Wi-Fi settings…** opens
+NetworkManager’s editor for saved networks, security, and IP settings. **Find devices** starts a
 20-second Bluetooth scan. Open **VPN** next to **Displays** to connect or disconnect
 a saved VPN or WireGuard profile. The tile shows the active connection name.
 Brightness, volume, and microphone gain update as you drag. Escape goes back, and clicking

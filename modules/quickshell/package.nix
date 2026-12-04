@@ -64,6 +64,7 @@ let
     (powerAction "Shut Down" "system-shutdown" "s" [ systemctl "poweroff" ])
   ];
   commands = {
+    connectionEditor = [ "${pkgs.networkmanagerapplet}/bin/nm-connection-editor" ];
     nmcli = [ "${pkgs.networkmanager}/bin/nmcli" ];
     vpnWatch = [ (toString (pkgs.writeShellScript "panel-vpn-watch" ''
       export GI_TYPELIB_PATH=${pkgs.networkmanager}/lib/girepository-1.0
@@ -102,7 +103,7 @@ let
     cp -L "$icons"/weather-clear-night-symbolic.svg "$out/"
     cp -L "$icons"/network-vpn-symbolic.svg "$out/"
     cp -L "$icons/../devices"/{ram,cpu,video-display}-symbolic.svg "$out/"
-    cp -L "$icons"/{audio-volume-{high,muted},microphone-sensitivity-{high,muted},display-brightness,bluetooth-{disabled,active,disconnected},network-wireless-{disabled,offline,signal-{excellent,good,ok,weak}}}-symbolic.svg "$out/"
+    cp -L "$icons"/{audio-volume-{high,muted},microphone-sensitivity-{high,muted},display-brightness,bluetooth-{disabled,active,paired},network-wireless-{disabled,offline,signal-{excellent,good,ok,weak}}}-symbolic.svg "$out/"
     cp -L ${papirus}/share/icons/Papirus-Dark/24x24/symbolic/status/{appointment-soon,battery-low,battery-caution}-symbolic.svg "$out/"
     echo 'var commands = ${builtins.toJSON commands}' > "$out/Config.js"
     echo 'var actions = ${builtins.toJSON powerActions}' > "$out/PowerActions.js"
