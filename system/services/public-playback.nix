@@ -93,10 +93,36 @@ in {
   };
   systemd.services.public-playback-recent = exporter "recent";
   systemd.services.public-playback-stats = exporter "stats";
+  systemd.services.public-playback-card = {
+    description = "Render the public playback card for GitHub";
+    after = [ "public-playback-recent.service" "public-playback-stats.service" ];
+    unitConfig.ConditionPathExists = "${public}/recent.json";
+    environment.PUBLIC_MEDIA_ORIGIN = "https://${cfg.jellyfinDomain}";
+    environment.PYTHONTZPATH = "${pkgs.tzdata}/share/zoneinfo";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "jellyfin";
+      ExecStart = "${pkgs.python3.withPackages (ps: [ ps.pillow ])}/bin/python3 ${../../scripts/playback_card.py} ${public} ${pkgs.inter}/share/fonts/truetype/InterVariable.ttf";
+      StateDirectory = "jellyfin-public/profile";
+      StateDirectoryMode = "0755";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateNetwork = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+    };
+  };
+  systemd.timers.public-playback-card = timer "30s";
   systemd.timers.public-playback-recent = timer "30s";
   systemd.timers.public-playback-stats = timer "15min";
 
   services.caddy.virtualHosts.${cfg.jellyfinDomain}.extraConfig = lib.mkBefore ''
+    handle /profile/playback.png {
+      root * ${public}
+      header Content-Type image/png
+      header Cache-Control "no-cache"
+      file_server
+    }
     @playbackArt path_regexp playbackArt ^/art/[0-9a-f]{64}[.]jpg$
     handle @playbackArt {
       root * ${public}

@@ -60,6 +60,9 @@ vps.pkgs.testers.runNixOSTest {
     assert len(year["music"]["monthlySeconds"]) == 12
     recent = json.loads(machine.succeed(get + "/recent.json"))
     assert recent["nowPlaying"] is None and recent["lastPlayedSong"] is None
+    machine.succeed("systemctl start public-playback-card.service")
+    machine.succeed(get + "/profile/playback.png -o /tmp/playback-card.png")
+    assert machine.succeed("od -An -N8 -tx1 /tmp/playback-card.png").split() == ["89","50","4e","47","0d","0a","1a","0a"]
     machine.succeed("test -s /var/lib/jellyfin/data/playback_reporting.db")
     machine.succeed("test -s /var/lib/jellyfin/data/public-feeds/metadata.json")
 

@@ -231,11 +231,12 @@ The VPS exports only the pinned `breno` account. The static feeds are readable w
 
 - `https://media.breno.science/recent.json` refreshes every 30 seconds. Hide the now-playing indicator after `validUntil`. `lastPlayedSong` is Jellyfin's most recently played audio item. `lastPlayedMovie` and `lastPlayedEpisode` are the most recently played entries of their kinds. Each available entry, including `nowPlaying`, has a public `coverArtUrl` for the album cover, movie poster, or series poster. A missing poster falls back to the item's own thumbnail. Missing artwork or an empty history yields `null` for the corresponding field.
 - `https://media.breno.science/stats` contains lifetime music, movie, and series totals since `trackingSince` and links to annual reports. Its `thisWeek` object gives the inclusive Monday and Sunday dates (`start`, `end`) in São Paulo and the recorded `seconds` for `music`, `movies`, and `series`. Sessions count toward the week in which they started.
+- `https://media.breno.science/profile/playback.png` renders the recent items, cover art, and weekly minutes for the GitHub profile. The card shows the playback observation time in São Paulo. GitHub may cache the image.
 - `https://media.breno.science/stats/YYYY.json` contains São Paulo calendar-year totals, monthly seconds, and the top 20 per ranking. A null month falls outside the tracking period. Reports refresh every 15 minutes and keep their previous timestamp if a refresh fails.
 
 Listening time uses the plugin's recorded seconds. Music plays require 30 seconds, or the runtime of a shorter track with one second of tolerance. Artist collaborations credit each listed artist. Movie and episode sessions include resumes. Offline listening without server-reported durations is omitted. Very short tracks can end before Playback Reporting registers their session.
 
-Use `journalctl -u public-playback-recent -u public-playback-stats` to diagnose failed refreshes. Private history and cached metadata live under Jellyfin's data directory and are included in the existing encrypted VPS backups.
+Use `journalctl -u public-playback-recent -u public-playback-stats -u public-playback-card` to diagnose failed refreshes. Private history and cached metadata live under Jellyfin's data directory and are included in the existing encrypted VPS backups.
 
 ## Existing installation
 
