@@ -288,7 +288,15 @@ def reports(rows, cache, first, now):
         result[f"{year}.json"] = {**base, "year": year, "inProgress": year == today.year,
             "partialStart": first.astimezone(ZONE) > datetime(year, 1, 1, tzinfo=ZONE),
             **{kind: summarize(subset, cache, kind, year, first_day, today) for kind in KINDS.values()}}
+    week_start = today - timedelta(days=today.weekday())
+    week_seconds = dict.fromkeys(KINDS.values(), 0)
+    for started, _, item_type, seconds in rows:
+        if started.astimezone(ZONE).date() >= week_start:
+            week_seconds[KINDS[item_type]] += seconds
     result["index.json"] = {**base, "years": ["/stats/" + key for key in result],
+                            "thisWeek": {"start": week_start.isoformat(),
+                                         "end": (week_start + timedelta(days=6)).isoformat(),
+                                         "seconds": week_seconds},
                             **{kind: summarize(rows, cache, kind) for kind in KINDS.values()}}
     return result
 

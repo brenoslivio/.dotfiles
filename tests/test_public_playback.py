@@ -70,6 +70,25 @@ class PublicPlaybackTest(unittest.TestCase):
             self.assertEqual(movies["itemsMissingMetadata"], 1)
             self.assertEqual(original["index.json"]["series"]["topShowsByTime"][0]["uniqueEpisodes"], 1)
 
+    def test_week_rolls_over_at_sao_paulo_midnight(self):
+        def row(utc, kind, seconds):
+            return datetime.fromisoformat(utc).astimezone(feed.ZONE), TRACK, kind, seconds
+
+        rows = [row("2026-12-27T12:00:00Z", "Audio", 75),
+                row("2027-01-04T02:59:59Z", "Audio", 61),
+                row("2027-01-04T03:00:00Z", "Episode", 125),
+                row("2027-01-04T03:01:00Z", "Movie", 58)]
+        def week(utc):
+            return feed.reports(rows, {}, FIRST, datetime.fromisoformat(utc))["index.json"]["thisWeek"]
+
+        self.assertEqual(week("2027-01-04T02:59:59Z"),
+                         {"start": "2026-12-28", "end": "2027-01-03",
+                          "seconds": {"music": 61, "movies": 0, "series": 0}})
+        self.assertEqual(week("2027-01-04T03:01:00Z"),
+                         {"start": "2027-01-04", "end": "2027-01-10",
+                          "seconds": {"music": 0, "movies": 58, "series": 125}})
+        self.assertEqual(week("2027-01-11T03:00:00Z")["seconds"], {"music": 0, "movies": 0, "series": 0})
+
     def test_recent_is_user_scoped_and_allowlisted(self):
         class API:
             def call(self, path):
