@@ -81,7 +81,7 @@ in {
     # Retain the original paths to simplify the later database/data migration.
     root = "/srv/media-test";
     budgetGiB = null;
-    minFreeGiB = 10;
+    minFreeGiB = 0;
     memoryHigh = "2500M";
     memoryMax = "3G";
     cpuQuota = "180%";

@@ -4,6 +4,7 @@ let
   cfg = config.services.media-stack;
   names = [ "jellyfin" "seerr" "radarr" "sonarr" "prowlarr" "qbittorrent" "bazarr" "lidarr" ];
   enabled = builtins.filter (name: cfg.components.${name}) names;
+  guardDownloads = cfg.components.qbittorrent && (cfg.budgetGiB != null || cfg.minFreeGiB > 0);
   lyricsEnabled = cfg.components.lidarr && cfg.musicLyrics;
   settings = pkgs.writeText "media-stack.json" (builtins.toJSON {
     inherit (cfg) root ports budgetGiB minFreeGiB downloadKiB uploadKiB viewers indexers automaticSearch libraryScanMinutes jellyfinEnhanced subtitleLanguages manualReleaseSelection releasePort jellyfinLanInterfaces jellyfinDomain personalHome recommendationCount recommendationSeedLimit recommendationRefreshHours;
@@ -176,7 +177,11 @@ in {
       description = "Radarr/Sonarr maximum release size in MB per minute of runtime, for every quality. Null removes the size cap. Reconciled on every setup.";
     };
     allowAllQualities = mkEnableOption "all Radarr/Sonarr qualities, including existing request profiles";
-    minFreeGiB = mkOption { type = types.ints.unsigned; default = 15; };
+    minFreeGiB = mkOption {
+      type = types.ints.unsigned;
+      default = 15;
+      description = "Free space to reserve in GiB. Set to zero with a null budgetGiB to disable the download guard.";
+    };
     downloadKiB = mkOption { type = types.ints.positive; default = 5120; };
     uploadKiB = mkOption { type = types.ints.positive; default = 512; };
     memoryHigh = mkOption { type = types.str; default = "3G"; };
@@ -322,9 +327,14 @@ in {
     };
     systemd.services = lib.mkMerge [
       { caddy = mkIf (cfg.jellyfinDomain != null) {
-          # Do not publish an unfinished Jellyfin setup wizard on first boot.
-          requires = [ "media-stack-setup.service" ];
-          after = [ "media-stack-setup.service" ];
+          # Setup provisions Jellyfin on first boot. A stopped downloader must
+          # not take an already configured Jellyfin site offline.
+          wants = [ "media-stack-setup.service" "jellyfin.service" ];
+          after = [ "media-stack-setup.service" "jellyfin.service" ];
+          preStart = ''
+            ${pkgs.curl}/bin/curl -fsS --max-time 10 http://127.0.0.1:${toString cfg.ports.jellyfin}/System/Info/Public \
+              | ${pkgs.jq}/bin/jq -e '.StartupWizardCompleted == true' >/dev/null
+          '';
         };
       }
       (lib.genAttrs enabled (name: {
@@ -425,7 +435,7 @@ in {
             RestartSec = 60;
           };
         };
-        media-stack-guard = mkIf cfg.components.qbittorrent {
+        media-stack-guard = mkIf guardDownloads {
           description = "Stop downloads when media budget or disk reserve is exhausted";
           after = [ "media-stack-prepare.service" ];
           serviceConfig = {
@@ -466,7 +476,7 @@ in {
         };
       }
     ];
-    systemd.timers.media-stack-guard = mkIf cfg.components.qbittorrent {
+    systemd.timers.media-stack-guard = mkIf guardDownloads {
       wantedBy = [ "timers.target" ];
       timerConfig = { OnBootSec = "1m"; OnUnitActiveSec = "30s"; AccuracySec = "5s"; };
     };
