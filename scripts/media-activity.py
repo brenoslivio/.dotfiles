@@ -111,12 +111,15 @@ class Activity:
             return []
         query = {'userId': user['jellyfinUserId'], 'Recursive': 'true', 'IncludeItemTypes': 'Movie' if movie else 'Episode',
                  'Fields': 'Path,MediaStreams', 'Limit': 200, 'StartIndex': 0}
+        if self.b.early and 'published' not in cache:
+            cache['published'] = self.b.early.published()
         result = []
         while True:
             response = self.read(api, '/Items?'+urlencode(query), cache)
             for item in response.get('Items', []):
                 path = Path(item.get('Path') or '/').resolve()
-                if folder not in path.parents or not path.is_file() or item.get('IsVirtualItem'):
+                published = cache.get('published', {}).get(path)
+                if folder not in path.parents or not (published or path.is_file()) or item.get('IsVirtualItem'):
                     continue
                 if not movie and (item.get('ParentIndexNumber') != ctx['season'] or
                                   (ctx.get('episode') is not None and item.get('IndexNumber') != ctx['episode'])):
@@ -124,7 +127,7 @@ class Activity:
                 if not any(s.get('Type') == 'Video' for s in item.get('MediaStreams', [])):
                     continue
                 languages = {str(s.get('Language', '')).casefold() for s in item.get('MediaStreams', []) if s.get('Type') == 'Subtitle'}
-                result.append({'id': item['Id'], 'title': item.get('Name', ''),
+                result.append({'downloading': bool(published and not published.get('imported')), 'id': item['Id'], 'title': item.get('Name', ''),
                                'episode': item.get('IndexNumber'), 'season': item.get('ParentIndexNumber'),
                                'subtitles': {'pb': bool(languages & {'pt-br', 'pob', 'pb'}), 'en': bool(languages & {'eng', 'en'})}})
             query['StartIndex'] += len(response.get('Items', []))
@@ -141,6 +144,9 @@ class Activity:
             row = {'id': token, 'state': state, 'title': ctx['title'], 'release': data['release']['title'], 'phase': state,
                    'message': data.get('message', ''), 'ready': [], 'canReplace': False, 'downloadComplete': False,
                    'context': {k: ctx.get(k) for k in ('mediaType', 'mediaId', 'profileId', 'season', 'episode')}}
+            if self.b.early and self.b.early.offered(user) and state in ('pending','submitted'):
+                row['playEpisodes'] = ([e['number'] for e in ctx.get('episodes', []) if ctx.get('episode') in (None, e['number'])]
+                                       if ctx['mediaType'] == 'tv' else [0])
             if state in ('removed', 'replaced', 'cancelled'):
                 continue
             try:
@@ -152,7 +158,8 @@ class Activity:
                     row['ready'] = self.ready_items(user, headers, ctx, cache)
                     if row['ready']:
                         row.update(phase='ready', message='Ready to watch.' if ctx.get('episode') is not None or ctx['mediaType'] == 'movie' else f"{len(row['ready'])} episodes ready to watch.")
-                    if not row['ready'] or (ctx['mediaType'] == 'tv' and ctx.get('episode') is None):
+                    early = any(item['downloading'] for item in row['ready'])
+                    if early or not row['ready'] or (ctx['mediaType'] == 'tv' and ctx.get('episode') is None):
                         hash_id = self.download_id(data, cache)
                         if qerror:
                             raise qerror
@@ -184,6 +191,8 @@ class Activity:
                                           'missingFiles': ('error', 'Downloader cannot find its files.')}
                                 phase, message = phases.get(status, ('downloading', 'Downloading your selected release.'))
                                 row.update(phase=phase, message=message)
+                    if early:
+                        row.update(phase='playable', message='Playable while downloading.')
             except Exception:
                 row.update(phase='unavailable', message='Status is temporarily unavailable. No replacement will start automatically.', canReplace=False)
             output.append(row)

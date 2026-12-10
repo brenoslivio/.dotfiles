@@ -69,6 +69,8 @@ in {
   zramSwap.enable = true;
   services.caddy.email = primaryUserEmail;
 
+  virtualisation.oci-containers.backend = "docker";
+
   services.media-stack = {
     enable = true;
     components.lidarr = true;
@@ -94,6 +96,7 @@ in {
     indexers = [ "yts" "knaben" "torrentdownload" ];
     flaresolverr.enable = true;
     comet.enable = true;
+    earlyPlaybackPilot = true;
     automaticSearch = false;
     manualReleaseSelection = true;
     jellyfinEnhanced = true;

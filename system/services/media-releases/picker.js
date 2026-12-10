@@ -414,6 +414,18 @@
                                 const selected = await api('select', { id: release.id, confirmWarnings: warnings.length > 0 });
                                 settled = true; status.textContent = `${label} ${selected.message || selected.state}`;
                                 window.JellyfinEnhanced?.toast(status.textContent, 5000);
+                                if (selected.earlyPlayback && !body.replacementOf) {
+                                    const choices = tv && scope == null ? response.episodes : [];
+                                    const episode = element('select');
+                                    for (const e of choices) { const o = element('option', 'Episode '+e.number); o.value = e.number; episode.append(o); }
+                                    if (choices.length) { episode.setAttribute('aria-label', 'Episode to play'); view.actions.append(episode); }
+                                    const play = element('button', 'Play'); view.actions.append(play);
+                                    play.onclick = () => {
+                                        if (!current()) return;
+                                        view.finish();
+                                        waitToPlay(release.id, choices.length ? Number(episode.value) : scope ?? 0, owner, response.title);
+                                    };
+                                }
                                 resolve(selected);
                             } catch (error) { status.textContent = error.message+' Open Download status to check its status.'; }
                         };
@@ -454,18 +466,54 @@
     }
 
     const phaseLabels = { approval: 'Awaiting approval', verifying: 'Verifying release', metadata: 'Finding peers',
-        queued: 'Queued', peers: 'Finding peers', downloading: 'Downloading', importing: 'Importing', ready: 'Ready to watch',
+        queued: 'Queued', peers: 'Finding peers', downloading: 'Downloading', importing: 'Importing', ready: 'Imported', playable: 'Playable while downloading',
         paused: 'Stopped', failed: 'Needs attention', uncertain: 'Check download queue', unavailable: 'Status unavailable', error: 'Download error' };
     let activityOwner, activityData, activityBusy = false, activityGeneration = 0;
     const badges = item => `Subtitles: PT-BR ${item.subtitles.pb ? '✓' : 'not available'} · English ${item.subtitles.en ? '✓' : 'not available'}`;
-    async function playItem(itemId, owner) {
+    async function playItem(itemId, owner, current = () => true) {
         if (owner !== window.ApiClient?.getCurrentUserId?.()) throw new Error('Account changed.');
         const client = window.ApiClient;
         const sessions = await client.ajax({type: 'GET', url: client.getUrl('Sessions'), dataType: 'json'});
-        if (owner !== window.ApiClient?.getCurrentUserId?.()) return;
+        if (!current() || owner !== window.ApiClient?.getCurrentUserId?.()) return;
         const session = sessions.find(s => s.DeviceId === client.deviceId?.() && String(s.UserId).replaceAll('-', '') === owner.replaceAll('-', ''));
         if (session) await client.ajax({type: 'POST', url: client.getUrl(`Sessions/${session.Id}/Playing`, {playCommand: 'PlayNow', itemIds: itemId})});
         else location.hash = '/details?id='+itemId;
+    }
+    let cancelWaiting;
+    async function waitToPlay(id, episode, owner, title) {
+        cancelWaiting?.();
+        let cancelled = false;
+        const view = dialog(title, () => { cancelled = true; });
+        cancelWaiting = view.finish;
+        const status = element('p', 'Checking the download…');
+        view.actions.firstChild.textContent = 'Keep downloading and close';
+        view.panel.append(status);
+        const route = location.hash;
+        const current = () => !cancelled && view.panel.isConnected && location.hash === route && owner === window.ApiClient?.getCurrentUserId?.();
+        let prioritize = true;
+        while (current()) {
+            try {
+                const state = await api('early-play', {id, episode, prioritize});
+                if (!current()) break;
+                if (state.itemId) {
+                    await playItem(state.itemId, owner, current);
+                    break;
+                }
+                // Approval and metadata can arrive after the initial press.
+                if (state.prioritized) prioritize = false;
+                status.textContent = state.phase;
+            } catch (error) {
+                if (current()) {
+                    status.textContent = error.message;
+                    const retry = element('button', 'Retry playback');
+                    retry.onclick = () => { view.finish(); waitToPlay(id, episode, owner, title); };
+                    view.actions.append(retry);
+                }
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+        if (!cancelled) view.finish();
     }
     function renderActivity(list, data, owner, includeImported = false) {
         list.replaceChildren();
@@ -480,9 +528,18 @@
                 const progress = element('progress'); progress.max = 100; progress.value = row.percent; progress.setAttribute('aria-label', 'Download progress'); info.append(progress);
                 info.append(element('div', `${row.percent}% · ${Math.round((row.speed || 0)/1024)} KiB/s · ${row.peers || 0} connected seeds`, 'mr-details'));
             }
+            const waiting = (row.playEpisodes || []).filter(n => !row.ready.some(item => !n || item.episode === n));
+            if (waiting.length) {
+                const select = element('select');
+                for (const n of waiting) { const option = element('option', 'Episode '+n); option.value = n; select.append(option); }
+                if (waiting.length > 1) { select.setAttribute('aria-label', 'Episode to play'); info.append(select); }
+                const play = element('button', 'Play');
+                play.onclick = () => waitToPlay(row.id, Number(select.value), owner, row.title);
+                info.append(play);
+            }
             for (const playable of row.ready) {
                 const play = element('button', 'Play '+(playable.title || 'now'));
-                play.onclick = () => playItem(playable.id, owner).catch(error => window.JellyfinEnhanced?.toast?.(error.message));
+                play.onclick = () => (row.playEpisodes ? waitToPlay(row.id, playable.episode ?? 0, owner, row.title) : playItem(playable.id, owner)).catch(error => window.JellyfinEnhanced?.toast?.(error.message));
                 info.append(play, element('div', badges(playable), 'mr-badges'));
             }
             if (row.canReplace || ['failed', 'cancelled'].includes(row.state)) {

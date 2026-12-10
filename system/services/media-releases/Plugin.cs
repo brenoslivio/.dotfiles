@@ -138,7 +138,7 @@ public sealed class ReleasesController : ControllerBase
 
     [HttpPost("{actionName}")]
     public Task<IActionResult> Post(string actionName) =>
-        actionName is "search" or "episodes" or "select" or "cancel" or "acknowledge" or "removal-preview" or "item-removal-preview" or "remove" or "subtitle-search" or "subtitle-download" or "subtitle-status" or "personal-action" or "personal-movie" or "personal-next-up-action" or "music-search" or "music-artist" or "music-album" or "music-releases" or "music-select" or "music-removal-preview" or "music-remove" ? Forward(actionName, HttpMethod.Post) : Task.FromResult<IActionResult>(NotFound());
+        actionName is "early-play" or "search" or "episodes" or "select" or "cancel" or "acknowledge" or "removal-preview" or "item-removal-preview" or "remove" or "subtitle-search" or "subtitle-download" or "subtitle-status" or "personal-action" or "personal-movie" or "personal-next-up-action" or "music-search" or "music-artist" or "music-album" or "music-releases" or "music-select" or "music-removal-preview" or "music-remove" ? Forward(actionName, HttpMethod.Post) : Task.FromResult<IActionResult>(NotFound());
 
     private async Task<IActionResult> Forward(string action, HttpMethod method)
     {

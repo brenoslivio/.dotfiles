@@ -13,7 +13,7 @@ let
     inherit (cfg) jellyfinAdmin;
     inherit (cfg) autoApproveViewers;
     inherit (cfg) maxSizeMBPerMinute allowAllQualities playbackPolish;
-    inherit (cfg) flaresolverr comet earlyPlayback;
+    inherit (cfg) flaresolverr comet earlyPlayback earlyPlaybackPilot playbackView;
     inherit (cfg) musicLyrics;
     vpnInterface = if cfg.vpn.enable then "proton0" else "";
     stateDir = "/var/lib/media-stack";
@@ -49,6 +49,8 @@ let
     cp ${../../scripts/media-personal.py} "$out/media-personal.py"
     cp ${../../scripts/media-next-up.py} "$out/media-next-up.py"
     cp ${../../scripts/media-removal.py} "$out/media-removal.py"
+    cp ${../../scripts/media_early.py} "$out/media_early.py"
+    cp ${../../scripts/media_view.py} "$out/media_view.py"
     cp ${../../scripts/media-activity.py} "$out/media-activity.py"
     cp ${../../scripts/media-music.py} "$out/media-music.py"
   '';
@@ -145,6 +147,12 @@ in {
       enable = mkEnableOption "private interactive Torrentio searches through Comet";
       port = mkOption { type = types.port; default = 8760; };
     };
+    playbackView = mkOption {
+      type = types.bool;
+      default = cfg.earlyPlayback || cfg.earlyPlaybackPilot;
+      description = "Keep published Jellyfin paths across import, including when new early playback is disabled.";
+    };
+    earlyPlaybackPilot = mkEnableOption "early playback only for selections a Jellyfin administrator explicitly starts";
     earlyPlayback = mkEnableOption "play approved transfers while downloading";
     manualReleaseSelection = mkEnableOption "explicit release selection and approval before every download";
     releasePort = mkOption { type = types.port; default = 6768; description = "Loopback-only release broker."; };
@@ -228,6 +236,10 @@ in {
         message = "FlareSolverr requires Prowlarr and a distinct local port."; }
       { assertion = !cfg.jellyfinEnhanced || (cfg.components.jellyfin && cfg.components.seerr);
         message = "Jellyfin Enhanced requires Jellyfin and Seerr."; }
+      { assertion = !(cfg.earlyPlayback || cfg.earlyPlaybackPilot) || (cfg.manualReleaseSelection && cfg.playbackView);
+        message = "Early playback needs the manual release broker and the private Jellyfin library view."; }
+      { assertion = !cfg.comet.enable || (cfg.components.prowlarr && !(builtins.elem cfg.comet.port ([ cfg.releasePort ] ++ map (n: cfg.ports.${n}) enabled)));
+        message = "Comet needs Prowlarr and its own private port."; }
       { assertion = !cfg.manualReleaseSelection || (cfg.jellyfinEnhanced && !cfg.automaticSearch && cfg.components.radarr && cfg.components.sonarr && cfg.components.qbittorrent && !(builtins.elem cfg.releasePort (map (n: cfg.ports.${n}) enabled)));
         message = "Manual selection needs Jellyfin Enhanced, Radarr, Sonarr and qBittorrent, automaticSearch disabled, and a distinct broker port."; }
       { assertion = cfg.subtitleLanguages != [] && lib.unique cfg.subtitleLanguages == cfg.subtitleLanguages;
@@ -390,7 +402,31 @@ in {
           };
           restartTriggers = [ settings ];
         };
+        media-playback-view = mkIf cfg.playbackView {
+          description = "Verified read-only movie and series view for Jellyfin";
+          before = [ "jellyfin.service" ];
+          after = [ "systemd-tmpfiles-setup.service" ];
+          unitConfig.RequiresMountsFor = [ cfg.root ];
+          serviceConfig = {
+            ExecStartPre = pkgs.writeShellScript "prepare-media-view" ''
+              install -d -m 0750 -o root -g media /run/media-early /run/media-early/view
+              install -d -m 0700 /run/media-early/viewers
+            '';
+            ExecStart = "${pkgs.python3.withPackages (p: [ p.mfusepy ])}/bin/python3 ${releaseScripts}/media_view.py /run/media-early/view";
+            ExecStartPost = pkgs.writeShellScript "wait-media-view" ''
+              for attempt in $(seq 1 100); do
+                ${pkgs.util-linux}/bin/mountpoint -q /run/media-early/view && exit 0
+                sleep .1
+              done
+              exit 1
+            '';
+            ExecStopPost = "-${pkgs.util-linux}/bin/umount -l /run/media-early/view";
+            Restart = "on-failure";
+          };
+        };
         jellyfin = mkIf cfg.components.jellyfin {
+          requires = lib.optional cfg.playbackView "media-playback-view.service";
+          after = lib.optional cfg.playbackView "media-playback-view.service";
           # Intro Skipper invokes ffmpeg/ffprobe directly, unlike Jellyfin's --ffmpeg option.
           path = lib.optionals cfg.playbackPolish [ pkgs.jellyfin-ffmpeg ];
           environment.MEDIA_RELEASE_PORT = toString cfg.releasePort;
@@ -421,6 +457,7 @@ in {
             rm -f /var/lib/jellyfin/plugins/MediaReleases/MediaReleases.dll
           ''));
           serviceConfig = {
+            BindReadOnlyPaths = lib.optionals cfg.playbackView (map (n: "/run/media-early/view/${n}:${cfg.root}/library/${n}") [ "movies" "tv" ]);
             ReadOnlyPaths = [ "${cfg.root}/library" ];
             ReadWritePaths = lib.optional lyricsEnabled "${cfg.root}/library/music";
             InaccessiblePaths = [ "${cfg.root}/downloads" ];
@@ -473,6 +510,18 @@ in {
             ExecStart = "${helper}/bin/media-stack guard";
           };
         };
+        media-comet-indexer = mkIf cfg.comet.enable {
+          description = "Register Comet for interactive Prowlarr searches";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "media-stack-setup.service" "${config.virtualisation.oci-containers.backend}-media-comet.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            Restart = "on-failure";
+            RestartSec = 30;
+            ExecStart = "${helper}/bin/media-stack comet-indexer";
+          };
+        };
         media-stack-setup = {
           description = "Connect local media services and create viewing accounts";
           wantedBy = [ "multi-user.target" ];
@@ -487,6 +536,8 @@ in {
           };
         };
         media-releases = mkIf cfg.manualReleaseSelection {
+          environment.MEDIA_RELEASE_CONFIG = toString settings;
+          path = lib.optional cfg.playbackView pkgs.jellyfin-ffmpeg;
           description = "Explicit media release selection and approval broker";
           wantedBy = [ "multi-user.target" ];
           requires = [ "media-stack-setup.service" ];

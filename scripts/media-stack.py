@@ -297,7 +297,6 @@ def indexers(api, selected, automatic_search=False, comet=None):
     """Reconcile only our named sources; external availability must not block boot."""
     prefix = 'Media stack indexer: '
     comet_enabled = bool(comet and comet['enable'])
-    selected = [*selected, *(['comet'] if comet_enabled else [])]
     existing = api.call('/indexer')
     if not selected and not any(x['name'].startswith(prefix) for x in existing):
         return
@@ -315,8 +314,7 @@ def indexers(api, selected, automatic_search=False, comet=None):
         profile = api.call('/appprofile', profile)
     schemas = api.call('/indexer/schema') if selected else []
     for source in selected:
-        implementation = 'torznab' if source == 'comet' else source
-        schema = next((x for x in schemas if x['implementation'].lower() == implementation or (x['implementation'] == 'Cardigann'
+        schema = next((x for x in schemas if x['implementation'].lower() == source or (x['implementation'] == 'Cardigann'
             and any(f['name'] == 'definitionFile' and f.get('value') == source
                     for f in x['fields']))), None)
         if schema is None:
@@ -324,13 +322,6 @@ def indexers(api, selected, automatic_search=False, comet=None):
         current = next((x for x in existing if x['name'] == prefix+source), None)
         desired = fields(current or schema, {})
         desired.update(name=prefix+source, appProfileId=profile['id'], enable=True)
-        if source == 'comet':
-            interactive = put_named(api, '/appprofile', {
-                'name': 'Comet interactive', 'enableRss': False, 'enableAutomaticSearch': False,
-                'enableInteractiveSearch': True, 'minimumSeeders': 0,
-            })
-            desired = fields(desired, {'baseUrl': f"http://127.0.0.1:{comet['port']}/torznab", 'apiPath': '/api'})
-            desired['appProfileId'] = interactive['id']
         if current is None:
             # Creating disabled avoids an external connectivity test. Enabling with
             # forceSave still validates settings, but skips that network test.
@@ -339,9 +330,32 @@ def indexers(api, selected, automatic_search=False, comet=None):
             desired['enable'] = True
         api.call(f'/indexer/{desired["id"]}?forceSave=true', desired, 'PUT')
     for current in existing:
+        if comet_enabled and current['name'] == prefix+'comet':
+            continue
         if current['name'].startswith(prefix) and current['name'][len(prefix):] not in selected:
             current.update(enable=False, appProfileId=profile['id'])
             api.call(f'/indexer/{current["id"]}?forceSave=true', current, 'PUT')
+
+
+def comet_indexer(cfg):
+    comet = cfg['comet']
+    key = json.loads((Path(cfg['stateDir'])/'credentials.json').read_text())['prowlarr']['apiKey']
+    api = API(cfg['ports']['prowlarr'], '/api/v1', {'X-Api-Key': key})
+    base = API(comet['port'])
+    caps = ET.fromstring(base.call('/torznab/api?t=caps'))
+    if not {'2000','5000'} <= {c.get('id') for c in caps.findall('./categories/category')}:
+        raise RuntimeError('Waiting for Comet movie and TV capabilities.')
+    profile = put_named(api, '/appprofile', {'name': 'Comet interactive', 'enableRss': False,
+                        'enableAutomaticSearch': False, 'enableInteractiveSearch': True, 'minimumSeeders': 0})
+    name = 'Media stack indexer: comet'
+    current = next((x for x in api.call('/indexer') if x['name'] == name), None)
+    schema = current or next(x for x in api.call('/indexer/schema') if x['implementation'] == 'Torznab')
+    desired = fields(schema, {'baseUrl':base.base+'/torznab', 'apiPath':'/api'})
+    desired.update(name=name, enable=True, appProfileId=profile['id'])
+    if current is None:
+        desired = api.call('/indexer', dict(desired,enable=False))
+        desired['enable'] = True
+    api.call(f'/indexer/{desired["id"]}?forceSave=true', desired, 'PUT')
 
 
 def indexer_proxy(cfg, api):
@@ -383,7 +397,7 @@ def sync_indexers(cfg, credentials):
     if 'prowlarr' not in cfg['enabled']:
         return
     prowlarr = API(cfg['ports']['prowlarr'], '/api/v1', {'X-Api-Key': credentials['prowlarr']['apiKey']})
-    sources = [x for x in prowlarr.call('/indexer') if x['name'].startswith('Media stack indexer: ')]
+    sources = [x for x in prowlarr.call('/indexer') if x['name'].startswith('Media stack indexer: ') and x['name'] != 'Media stack indexer: comet']
     if not sources:
         return
     targets = [(n, API(cfg['ports'][n], '/api/v1' if n == 'lidarr' else '/api/v3', {'X-Api-Key': credentials[n]['apiKey']}))
@@ -932,7 +946,7 @@ def backup(cfg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', default='/etc/media-stack.json')
-    parser.add_argument('command', choices=['prepare', 'seed', 'setup', 'credentials', 'status', 'check-space', 'guard', 'resume', 'backup'])
+    parser.add_argument('command', choices=['prepare', 'seed', 'setup', 'credentials', 'status', 'check-space', 'guard', 'resume', 'backup', 'comet-indexer'])
     parser.add_argument('service', nargs='?')
     args = parser.parse_args()
     cfg = json.loads(Path(args.config).read_text())
@@ -942,6 +956,8 @@ def main():
         prepare(cfg)
     elif args.command == 'seed':
         seed(cfg, args.service)
+    elif args.command == 'comet-indexer':
+        comet_indexer(cfg)
     elif args.command == 'setup':
         setup(cfg)
     elif args.command == 'backup':

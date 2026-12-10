@@ -24,6 +24,8 @@ vps.pkgs.testers.runNixOSTest {
     services.media-stack.vpn.enable = lib.mkForce false;
     nix.gc.automatic = lib.mkForce false;
     services.caddy.virtualHosts."media.breno.science".extraConfig = lib.mkBefore "tls internal";
+    services.media-stack.comet.enable = lib.mkForce false;
+    services.media-stack.earlyPlaybackPilot = true;
     # Avoid external indexers/providers; exercise Jellyfin's real local API.
     systemd.services.media-stack-setup.serviceConfig.ExecStart = lib.mkForce (pkgs.writeShellScript "vm-media-setup" ''
       ${pkgs.python3}/bin/python3 - <<'PY'
@@ -100,6 +102,10 @@ vps.pkgs.testers.runNixOSTest {
             assert result['User']['Id'] == identity
         assert not set(cfg['viewerRenames']) & set(creds['jellyfin']['viewers'])
     """ + "\nPY")
+
+    broker_dir = machine.succeed("dirname $(systemctl show -p ExecStart --value media-releases | grep -o '/nix/store/[^ ]*/media-releases.py' | head -1)").strip()
+    machine.succeed("PATH=${vps.pkgs.jellyfin-ffmpeg}/bin:$PATH PYTHONPATH="+shlex.quote(broker_dir)+
+                    " ${vps.pkgs.python3}/bin/python3 ${./early_playback_fixture.py} "+shlex.quote(broker_dir), timeout=400)
 
     def control(action, payload):
         command = "printf %s " + shlex.quote(json.dumps(payload)) + " | dotfiles-vps-control " + action
