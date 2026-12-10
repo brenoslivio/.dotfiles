@@ -13,7 +13,7 @@ let
     inherit (cfg) jellyfinAdmin;
     inherit (cfg) autoApproveViewers;
     inherit (cfg) maxSizeMBPerMinute allowAllQualities playbackPolish;
-    inherit (cfg) flaresolverr;
+    inherit (cfg) flaresolverr comet earlyPlayback;
     inherit (cfg) musicLyrics;
     vpnInterface = if cfg.vpn.enable then "proton0" else "";
     stateDir = "/var/lib/media-stack";
@@ -141,6 +141,11 @@ in {
       };
     };
     automaticSearch = mkEnableOption "automatic searches and RSS monitoring for requested/monitored media";
+    comet = {
+      enable = mkEnableOption "private interactive Torrentio searches through Comet";
+      port = mkOption { type = types.port; default = 8760; };
+    };
+    earlyPlayback = mkEnableOption "play approved transfers while downloading";
     manualReleaseSelection = mkEnableOption "explicit release selection and approval before every download";
     releasePort = mkOption { type = types.port; default = 6768; description = "Loopback-only release broker."; };
     jellyfinEnhanced = mkEnableOption "Seerr discovery and requests in Jellyfin's web interface";
@@ -228,6 +233,31 @@ in {
       { assertion = cfg.subtitleLanguages != [] && lib.unique cfg.subtitleLanguages == cfg.subtitleLanguages;
         message = "Subtitle languages must be nonempty and unique."; }
     ];
+    virtualisation.oci-containers.containers = mkIf cfg.comet.enable {
+      media-comet-db = {
+        image = "docker.io/library/postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58";
+        # Both processes share this private network namespace. Only HTTP is published.
+        ports = [ "127.0.0.1:${toString cfg.comet.port}:8000" ];
+        environment = { POSTGRES_USER = "comet"; POSTGRES_HOST_AUTH_METHOD = "trust"; };
+        cmd = [ "postgres" "-c" "listen_addresses=127.0.0.1" ];
+        volumes = [ "media-comet-postgres:/var/lib/postgresql" ];
+      };
+      media-comet = {
+        image = "ghcr.io/g0ldyy/comet@sha256:3dcb2b1802bcc45ea9c1f1206088985baa88a8321ab3cb3408976356bfa8bbb3";
+        dependsOn = [ "media-comet-db" ];
+        extraOptions = [ "--network=container:media-comet-db" "--cap-drop=ALL" "--security-opt=no-new-privileges" "--read-only" "--tmpfs=/tmp" ];
+        volumes = [ "media-comet-data:/app/data" ];
+        environment = {
+          DATABASE_TYPE = "postgresql";
+          DATABASE_URL = "comet@127.0.0.1:5432/comet";
+          SCRAPE_TORRENTIO = "live";
+          SCRAPE_PROWLARR = "false";
+          BACKGROUND_SCRAPER_ENABLED = "false";
+          ANIME_MAPPING_ENABLED = "false";
+          COMETNET_ENABLED = "false";
+        };
+      };
+    };
     environment.systemPackages = [ helper ];
     environment.etc."media-stack.json".source = settings;
     users.groups.media = {};

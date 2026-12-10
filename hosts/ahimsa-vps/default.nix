@@ -93,6 +93,7 @@ in {
     viewerRenames = { partner = "bianca"; };
     indexers = [ "yts" "knaben" "torrentdownload" ];
     flaresolverr.enable = true;
+    comet.enable = true;
     automaticSearch = false;
     manualReleaseSelection = true;
     jellyfinEnhanced = true;

@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import re
-import secrets
 import time
 from urllib.parse import urlencode
 
@@ -15,8 +14,6 @@ def torrent_hash(value):
 class Activity:
     def __init__(self, broker, media, problem):
         self.b, self.media, self.Problem = broker, media, problem
-        self.b.db.execute('CREATE TABLE IF NOT EXISTS ready_notices (id TEXT PRIMARY KEY, owner INTEGER, selection TEXT, item TEXT, acknowledged INTEGER DEFAULT 0, UNIQUE(owner,selection,item))')
-        self.b.db.commit()
 
     def read(self, api, path, cache):
         key = (getattr(api, 'base', ''), getattr(api, 'prefix', ''), tuple(sorted(getattr(api, 'headers', {}).items())), path)
@@ -136,7 +133,7 @@ class Activity:
         return sorted(result, key=lambda r: (r.get('episode') or 0, r['title']))
 
     def listing(self, user, headers):
-        cache, output, notifications = {'deadline': time.monotonic()+20}, [], []
+        cache, output = {'deadline': time.monotonic()+20}, []
         q, qerror = None, None
         rows = self.b.db.execute("SELECT id,created,state,data FROM choices WHERE owner=? AND state != 'preview' ORDER BY created DESC LIMIT 40", (user['id'],)).fetchall()
         for token, created, state, raw in rows:
@@ -155,12 +152,6 @@ class Activity:
                     row['ready'] = self.ready_items(user, headers, ctx, cache)
                     if row['ready']:
                         row.update(phase='ready', message='Ready to watch.' if ctx.get('episode') is not None or ctx['mediaType'] == 'movie' else f"{len(row['ready'])} episodes ready to watch.")
-                        for item in row['ready']:
-                            self.b.db.execute('INSERT OR IGNORE INTO ready_notices (id,owner,selection,item) VALUES (?,?,?,?)',
-                                              (secrets.token_urlsafe(20), user['id'], token, item['id']))
-                            notice = self.b.db.execute('SELECT id,acknowledged FROM ready_notices WHERE owner=? AND selection=? AND item=?', (user['id'], token, item['id'])).fetchone()
-                            if not notice[1]:
-                                notifications.append({'id': notice[0], 'title': row['title'], 'item': item})
                     if not row['ready'] or (ctx['mediaType'] == 'tv' and ctx.get('episode') is None):
                         hash_id = self.download_id(data, cache)
                         if qerror:
@@ -196,10 +187,4 @@ class Activity:
             except Exception:
                 row.update(phase='unavailable', message='Status is temporarily unavailable. No replacement will start automatically.', canReplace=False)
             output.append(row)
-        self.b.db.commit()
-        return {'selections': output, 'notifications': notifications[:20]}
-
-    def acknowledge(self, user, token):
-        self.b.db.execute('UPDATE ready_notices SET acknowledged=1 WHERE id=? AND owner=?', (token, user['id']))
-        self.b.db.commit()
-        return {'acknowledged': True}
+        return {'selections': output, 'notifications': []}

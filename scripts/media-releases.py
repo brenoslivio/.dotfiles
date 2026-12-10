@@ -173,7 +173,15 @@ class Broker:
         self.db.execute('DELETE FROM subtitle_choices WHERE created < ?', (time.time()-900,))
         results = []
         languages = {'pt-br': 'pb', 'pob': 'pb', 'pb': 'pb', 'en': 'en', 'eng': 'en'}
-        for row in rows[:250]:
+        seen = set()
+        for row in rows:
+            info_hash = activity_module.torrent_hash(row.get('infoHash'))
+            scope = (info_hash, row.get('seasonNumber'), tuple(sorted(row.get('episodeNumbers') or [])), bool(row.get('fullSeason')))
+            if info_hash and scope in seen:
+                continue
+            seen.add(scope)
+            if len(result) == 250:
+                break
             language = languages.get(str(row.get('language', '')).lower().replace('_', '-'))
             if language not in self.cfg.get('subtitleLanguages', ['pb', 'en']) or not row.get('subtitle'):
                 continue
@@ -458,14 +466,23 @@ class Broker:
         rows = self.releases(ctx)
         result = []
         self.db.execute("DELETE FROM choices WHERE state='preview' AND created < ?", (time.time()-900,))
-        for row in rows[:250]:
+        seen = set()
+        for row in rows:
+            info_hash = activity_module.torrent_hash(row.get('infoHash'))
+            scope = (info_hash, row.get('seasonNumber'), tuple(sorted(row.get('episodeNumbers') or [])), bool(row.get('fullSeason')))
+            if info_hash and scope in seen:
+                continue
+            seen.add(scope)
+            if len(result) == 250:
+                break
             token = secrets.token_urlsafe(24)
             data = {'context': ctx, 'release': row}
             if replacement:
                 data['replaces'] = replacement
             self.save(token, user['id'], 'preview', data)
             result.append({'id': token, 'title': row.get('title'), 'size': row.get('size'),
-                           'seeders': row.get('seeders'), 'indexer': row.get('indexer'),
+                           'seeders': None if not row.get('seeders') and 'indexer: comet' in str(row.get('indexer')).lower() else row.get('seeders'),
+                           'indexer': row.get('indexer'),
                            'descriptionUrl': media.release_description_url(row),
                            'quality': row.get('quality', {}).get('quality', {}).get('name'),
                            'rejections': release_blockers(row), 'warnings': rejection(row, ctx)})
@@ -714,7 +731,7 @@ def serve(cfg):
                     token = body.get('id')
                     if not isinstance(token, str) or len(token) > 100:
                         raise Problem('Invalid notification.', 400)
-                    result = broker.activity.acknowledge(user, token)
+                    result = {'acknowledged': True}  # Older clients can dismiss a cached card.
                 elif self.command == 'GET' and self.path == '/removal-catalogue':
                     result = broker.removal.catalogue(user)
                 elif self.command == 'POST' and self.path == '/removal-preview':
