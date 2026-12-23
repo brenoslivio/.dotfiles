@@ -1,15 +1,56 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   updater = import ../../scripts/updater-package.nix { inherit pkgs; };
+  wordmark = lib.splitString "\n" (lib.removeSuffix "\n" (builtins.readFile ./intro.txt));
+  inherit (config.programs.fastfetch.settings) logo;
+  greeting = source: rows: pkgs.writeText "fish-greeting-${toString rows}.jsonc" (builtins.toJSON {
+    logo = logo // { inherit source; };
+    modules = lib.replicate (builtins.div (rows - builtins.length wordmark) 2) "break" ++ map (line: {
+      type = "custom";
+      format = line;
+      outputColor = "#CE99F8";
+    }) wordmark;
+  });
 in
 {
   home.packages = [ updater ];
   programs.fish = {
     enable = true;
     interactiveShellInit = ''
-      set fish_greeting # Disable greeting
-      ${pkgs.lolcat}/bin/lolcat ${./intro.txt} 2> /dev/null
+      set fish_greeting
+      if isatty stdout; and test "$COLUMNS" -ge 12; and test "$LINES" -ge 11
+        set -l options
+        set -l room $COLUMNS
+        if test "$COLUMNS" -ge 50
+          # Reserve the 35-column wordmark and three columns of padding.
+          set room (math "$COLUMNS - 38")
+        else
+          set -a options --structure break --logo-padding-right 0
+        end
+
+        # Leave a spare column to avoid wrapping, and two rows for the prompt.
+        set -l greeting
+        set -l asciiHand
+        if test "$room" -ge 16; and test "$LINES" -ge 14
+          set greeting ${greeting logo.source 12}
+          set asciiHand ${../../assets/icons/nixos-hand.txt}
+        else if test "$room" -ge 14; and test "$LINES" -ge 13
+          set greeting ${greeting "${../../assets/icons/nixos-hand-braille-standard.txt}" 11}
+          set asciiHand ${../../assets/icons/nixos-hand-standard.txt}
+        else
+          set greeting ${greeting "${../../assets/icons/nixos-hand-braille-compact.txt}" 9}
+          set asciiHand ${../../assets/icons/nixos-hand-compact.txt}
+        end
+        set -l encoding (string match -r -m1 '.+' $LC_ALL $LC_CTYPE $LANG)
+        if contains -- "$TERM" dumb linux; or not string match -qri 'utf-?8' "$encoding"
+          set -a options --file $asciiHand
+        end
+        if test "$TERM" = dumb; or test "$TERM" = linux; or set -q NO_COLOR
+          set -a options --pipe true
+        end
+        ${pkgs.fastfetch}/bin/fastfetch --config $greeting $options
+      end
     '';
     functions = {
       __dotfiles_repo = {

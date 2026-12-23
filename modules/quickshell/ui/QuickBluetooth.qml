@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
 import Quickshell
 import Quickshell.Io
-import Quickshell.Bluetooth
 import "Palette.js" as Ink
 import "Config.js" as Config
 
@@ -13,42 +12,24 @@ Column {
     required property real availableHeight
     spacing: 6
     signal showPrompt()
-    property var scanAdapter: null
+    readonly property string adapterPath: adapter?.path ?? ""
     property string message: ""
     property string prompt: ""
     property string pairingName: ""
     readonly property bool listing: visible && !!adapter?.enabled
-    property var devices: []
-    function refreshDevices() {
-        const next = listing ? adapter.devices.values.filter(d => d && (d.paired || d.connected || scanAdapter))
-            .sort((a,b) => Number(b.connected) - Number(a.connected) || Number(b.paired) - Number(a.paired)
-                || (a.name || a.address).localeCompare(b.name || b.address)) : []
-        if (next.length !== devices.length || next.some((d, i) => d !== devices[i])) devices = next
-    }
-    // Batch discovery bursts. Changes to the properties of existing devices
-    // (e.g. pairing or a name lookup) can also change their rank.
-    Connections {
-        target: page.listing ? page.adapter.devices : null
-        function onValuesChanged() { refreshBatch.start() }
-    }
-    Timer { id: refreshBatch; interval: 120; onTriggered: page.refreshDevices() }
-    Timer {
-        interval: 2500; running: page.listing; repeat: true; triggeredOnStart: true
-        onTriggered: page.refreshDevices()
-    }
-    onScanAdapterChanged: Qt.callLater(refreshDevices)
-    onListingChanged: if (!listing) devices = []
-    function stopScan() {
-        scanTimer.stop()
-        if (scanAdapter) scanAdapter.discovering = false
-        scanAdapter = null
+    readonly property var devices: listing ? adapter.devices.filter(d => d.paired || d.connected || discovery.running) : []
+    Process {
+        id: discovery
+        onExited: code => {
+            if (code === 1)
+                page.message = "Couldn’t search for devices. Check Bluetooth and try again."
+        }
     }
     function scan() {
-        if (scanAdapter) { stopScan(); return }
+        if (discovery.running) { discovery.running = false; return }
         message = ""
-        scanAdapter = adapter
-        adapter.discovering = true
-        scanTimer.start()
+        discovery.command = Config.commands.bluetooth.concat(adapterPath)
+        discovery.running = true
     }
     function cancel() {
         if (pairer.running) {
@@ -62,19 +43,8 @@ Column {
         pin.clear()
         page.prompt = "progress"
     }
-    onVisibleChanged: if (!visible) { stopScan(); cancel(); message = "" }
-    onAdapterChanged: {
-        if (scanAdapter && scanAdapter !== adapter) stopScan()
-        Qt.callLater(refreshDevices)
-    }
-    Component.onDestruction: if (scanAdapter) scanAdapter.discovering = false
-    Connections {
-        target: page.adapter
-        function onEnabledChanged() {
-            if (!page.adapter?.enabled) { page.stopScan(); page.cancel() }
-        }
-    }
-    Timer { id: scanTimer; interval: 20000; onTriggered: page.stopScan() }
+    onListingChanged: if (!listing) { discovery.running = false; cancel(); message = "" }
+    onAdapterPathChanged: { discovery.running = false; cancel() }
     Process {
         id: pairer
         stdinEnabled: true
@@ -117,14 +87,14 @@ Column {
     QuickChoice {
         id: searchButton
         width: parent.width; visible: !!page.adapter?.enabled && !pairer.running
-        text: page.scanAdapter ? "Stop searching" : "Find devices"; trailing: page.scanAdapter ? "×" : "+"
+        text: discovery.running ? "Stop searching" : "Find devices"; trailing: discovery.running ? "×" : "+"
         onClicked: page.scan()
     }
     Text {
         id: status
         width: parent.width; visible: !!text; wrapMode: Text.Wrap; textFormat: Text.PlainText
         text: page.message || (!page.adapter?.enabled ? "Bluetooth is off"
-            : !page.devices.length ? (page.scanAdapter ? "Looking for nearby devices…" : "No paired devices") : "")
+            : !page.devices.length ? (discovery.running ? "Looking for nearby devices…" : "No paired devices") : "")
         color: Ink.muted
     }
     RowLayout {
@@ -162,7 +132,7 @@ Column {
             text: modelData?.name || modelData?.address || ""
             current: !!modelData?.connected; enabled: !!modelData && !pairer.running && !connection.running && !modelData.blocked
             detail: (current ? "Connected" : modelData?.paired ? "Paired" : "Nearby")
-                + (modelData?.batteryAvailable ? " · " + Math.round(modelData.battery * 100) + "%" : "")
+                + (modelData?.percentage != null ? " · " + modelData.percentage + "%" : "")
             trailing: current ? "Disconnect" : modelData?.paired ? "Connect" : "Pair"
             onClicked: page.choose(modelData)
         }

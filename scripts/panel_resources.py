@@ -4,8 +4,10 @@ from collections import Counter
 from collections import deque
 import html
 import json
+import math
 import os
 from pathlib import Path
+import shutil
 import signal
 import sys
 import time
@@ -101,9 +103,16 @@ def memory():
         percent = 100 * used // total
         swap_total = int(info["SwapTotal"].split()[0])
         swap_used = swap_total - int(info["SwapFree"].split()[0])
+        disk = shutil.disk_usage("/")
+        # Match df by excluding filesystem blocks reserved for root.
+        fraction = disk.used / max(1, disk.used + disk.free)
+        disk_used, disk_free = size(disk.used // 1024), size(disk.free // 1024)
+        disk_usage = {"used": disk_used, "available": disk_free, "freeGiB": disk.free / 1024**3,
+                      "fraction": fraction, "text": str(math.ceil(100 * fraction)),
+                      "tooltip": f"<b>Disk /</b>\n{disk_used} used, {disk_free} free"}
         emit(percent, f"{size(used)} of {size(total)} used ({percent}%)",
              "Top programs by memory", programs, size, history, used=size(used), total=size(total),
-             estimates=estimates, available=size(total - used), swap=f"{size(swap_used)} / {size(swap_total)}" if swap_total else "Off")
+             estimates=estimates, disk=disk_usage, available=size(total - used), swap=f"{size(swap_used)} / {size(swap_total)}" if swap_total else "Off")
         time.sleep(1)
 
 

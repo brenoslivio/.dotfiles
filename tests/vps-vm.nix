@@ -16,14 +16,19 @@ vps.pkgs.testers.runNixOSTest {
     systemd.network.networks."10-uplink" = lib.mkForce {};
     networking.useNetworkd = lib.mkForce false;
     networking.useDHCP = lib.mkForce false;
+    disko.enableConfig = false;
     fileSystems = lib.mkForce {};
     virtualisation = { memorySize = 6144; cores = 2; diskSize = 4096; };
+    # This recovery VM runs offline and cannot pull the editor images.
+    services.ayakaleaf.enable = lib.mkForce false;
     services.media-stack.minFreeGiB = lib.mkForce 1;
     # This offline recovery test has no Proton credentials; media-vpn-vm tests
     # the enabled tunnel, DNS, forwarding and fail-closed behavior separately.
     services.media-stack.vpn.enable = lib.mkForce false;
     nix.gc.automatic = lib.mkForce false;
     services.caddy.virtualHosts."media.breno.science".extraConfig = lib.mkBefore "tls internal";
+    services.media-stack.comet.enable = lib.mkForce false;
+    services.media-stack.earlyPlaybackPilot = true;
     # Avoid external indexers/providers; exercise Jellyfin's real local API.
     systemd.services.media-stack-setup.serviceConfig.ExecStart = lib.mkForce (pkgs.writeShellScript "vm-media-setup" ''
       ${pkgs.python3}/bin/python3 - <<'PY'
@@ -100,6 +105,11 @@ vps.pkgs.testers.runNixOSTest {
             assert result['User']['Id'] == identity
         assert not set(cfg['viewerRenames']) & set(creds['jellyfin']['viewers'])
     """ + "\nPY")
+
+    machine.succeed("PATH=${vps.pkgs.jellyfin-ffmpeg}/bin:$PATH ${vps.pkgs.python3}/bin/python3 ${./album_share_fixture.py}", timeout=240)
+    broker_dir = machine.succeed("dirname $(systemctl show -p ExecStart --value media-releases | grep -o '/nix/store/[^ ]*/media-releases.py' | head -1)").strip()
+    machine.succeed("PATH=${vps.pkgs.jellyfin-ffmpeg}/bin:$PATH PYTHONPATH="+shlex.quote(broker_dir)+
+                    " ${vps.pkgs.python3}/bin/python3 ${./early_playback_fixture.py} "+shlex.quote(broker_dir), timeout=400)
 
     def control(action, payload):
         command = "printf %s " + shlex.quote(json.dumps(payload)) + " | dotfiles-vps-control " + action

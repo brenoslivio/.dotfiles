@@ -37,10 +37,9 @@
       #randomItemButtonContainer,#randomItemButton{display:none!important}
       .mr-subtitles{z-index:100000;bottom:calc(66px + env(safe-area-inset-bottom))}
       .mr-menu{position:fixed;right:18px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:100001;background:#181c24;color:white;padding:12px;border:1px solid #62718a;border-radius:12px;width:min(310px,85vw);max-height:70vh;overflow:auto;font:15px sans-serif}
-      .mr-menu[hidden],.mr-ready-toast[hidden]{display:none}.mr-menu .mr-launcher{position:static;display:block;width:100%;margin:5px 0;text-align:left;min-height:44px}.mr-menu .mr-launcher[hidden]{display:none}
+      .mr-menu[hidden]{display:none}.mr-menu .mr-launcher{position:static;display:block;width:100%;margin:5px 0;text-align:left;min-height:44px}.mr-menu .mr-launcher[hidden]{display:none}
       .mr-menu-toggle{bottom:calc(18px + env(safe-area-inset-bottom));z-index:100001;min-height:44px}
-      .mr-ready-toast{position:fixed;top:70px;right:18px;z-index:100002;background:#181c24;color:white;padding:16px;border:1px solid #62718a;border-radius:12px;max-width:min(360px,85vw)}
-      .mr-ready-card{padding:10px 0;border-top:1px solid #465066}.mr-badges{font-size:13px;color:#a9d8ba;margin:6px 0}.mr-ready-card button,.mr-inline-activity button{padding:10px;min-height:44px;background:#293449;color:white;border:1px solid #62718a;border-radius:7px;margin:4px}
+      .mr-badges{font-size:13px;color:#a9d8ba;margin:6px 0}.mr-inline-activity button{padding:10px;min-height:44px;background:#293449;color:white;border:1px solid #62718a;border-radius:7px;margin:4px}
       .mr-inline-activity{margin:16px 0;padding:16px;background:#181c24;border-radius:12px;color:white}.mr-inline-activity progress{width:100%;max-width:320px}
       #media-disk-usage{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;vertical-align:middle;min-height:44px;padding:4px 9px;margin:0 4px 0 0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
       #media-disk-usage:hover{background:#ffffff15}#media-disk-usage:focus-visible{outline:2px solid #82cfff}
@@ -388,7 +387,7 @@
                         const row = element('div', undefined, 'mr-row');
                         const info = element('div');
                         info.append(element('div', release.title, 'mr-title'));
-                        info.append(element('div', `${release.quality || 'Unknown quality'} · ${(release.size/1024**3).toFixed(2)} GiB · ${release.seeders ?? '?'} seeders · ${release.indexer || 'Unknown indexer'}`, 'mr-details'));
+                        info.append(element('div', `${release.quality || 'Unknown quality'} · ${(release.size/1024**3).toFixed(2)} GiB · ${release.seeders == null ? 'Seeders unknown' : release.seeders+' seeders'} · ${release.indexer || 'Unknown indexer'}`, 'mr-details'));
                         info.append(releaseDescription(release));
                         if (release.rejections.length) info.append(element('div', release.rejections.join(' · '), 'mr-rejected'));
                         const warnings = release.warnings || [];
@@ -415,6 +414,18 @@
                                 const selected = await api('select', { id: release.id, confirmWarnings: warnings.length > 0 });
                                 settled = true; status.textContent = `${label} ${selected.message || selected.state}`;
                                 window.JellyfinEnhanced?.toast(status.textContent, 5000);
+                                if (selected.earlyPlayback && !body.replacementOf) {
+                                    const choices = tv && scope == null ? response.episodes : [];
+                                    const episode = element('select');
+                                    for (const e of choices) { const o = element('option', 'Episode '+e.number); o.value = e.number; episode.append(o); }
+                                    if (choices.length) { episode.setAttribute('aria-label', 'Episode to play'); view.actions.append(episode); }
+                                    const play = element('button', 'Play'); view.actions.append(play);
+                                    play.onclick = () => {
+                                        if (!current()) return;
+                                        view.finish();
+                                        waitToPlay(release.id, choices.length ? Number(episode.value) : scope ?? 0, owner, response.title);
+                                    };
+                                }
                                 resolve(selected);
                             } catch (error) { status.textContent = error.message+' Open Download status to check its status.'; }
                         };
@@ -455,42 +466,58 @@
     }
 
     const phaseLabels = { approval: 'Awaiting approval', verifying: 'Verifying release', metadata: 'Finding peers',
-        queued: 'Queued', peers: 'Finding peers', downloading: 'Downloading', importing: 'Importing', ready: 'Ready to watch',
+        queued: 'Queued', peers: 'Finding peers', downloading: 'Downloading', importing: 'Importing', ready: 'Imported', playable: 'Playable while downloading',
         paused: 'Stopped', failed: 'Needs attention', uncertain: 'Check download queue', unavailable: 'Status unavailable', error: 'Download error' };
     let activityOwner, activityData, activityBusy = false, activityGeneration = 0;
-    const readyMenu = element('section'); readyMenu.setAttribute('aria-label', 'Ready to watch'); controlsMenu.append(readyMenu);
-    const readyToast = element('section', undefined, 'mr-ready-toast'); readyToast.hidden = true;
-    readyToast.setAttribute('role', 'status'); document.body.append(readyToast);
-    let toasted = new Set(), toastTimer;
     const badges = item => `Subtitles: PT-BR ${item.subtitles.pb ? '✓' : 'not available'} · English ${item.subtitles.en ? '✓' : 'not available'}`;
-    async function playItem(itemId, owner) {
+    async function playItem(itemId, owner, current = () => true) {
         if (owner !== window.ApiClient?.getCurrentUserId?.()) throw new Error('Account changed.');
         const client = window.ApiClient;
         const sessions = await client.ajax({type: 'GET', url: client.getUrl('Sessions'), dataType: 'json'});
-        if (owner !== window.ApiClient?.getCurrentUserId?.()) return;
+        if (!current() || owner !== window.ApiClient?.getCurrentUserId?.()) return;
         const session = sessions.find(s => s.DeviceId === client.deviceId?.() && String(s.UserId).replaceAll('-', '') === owner.replaceAll('-', ''));
         if (session) await client.ajax({type: 'POST', url: client.getUrl(`Sessions/${session.Id}/Playing`, {playCommand: 'PlayNow', itemIds: itemId})});
         else location.hash = '/details?id='+itemId;
     }
-    function readyCard(notice, owner) {
-        const card = element('div', undefined, 'mr-ready-card');
-        card.append(element('strong', notice.title+' — ready to watch'), element('div', notice.item.title), element('div', badges(notice.item), 'mr-badges'));
-        const play = element('button', 'Play now'), dismiss = element('button', 'Dismiss');
-        const act = async shouldPlay => {
-            if (owner !== window.ApiClient?.getCurrentUserId?.()) return;
-            play.disabled = true; dismiss.disabled = true;
+    let cancelWaiting;
+    async function waitToPlay(id, episode, owner, title) {
+        cancelWaiting?.();
+        let cancelled = false;
+        const view = dialog(title, () => { cancelled = true; });
+        cancelWaiting = view.finish;
+        const status = element('p', 'Checking the download…');
+        view.actions.firstChild.textContent = 'Keep downloading and close';
+        view.panel.append(status);
+        const route = location.hash;
+        const current = () => !cancelled && view.panel.isConnected && location.hash === route && owner === window.ApiClient?.getCurrentUserId?.();
+        let prioritize = true;
+        while (current()) {
             try {
-                if (shouldPlay) await playItem(notice.item.id, owner);
-                if (owner !== window.ApiClient?.getCurrentUserId?.()) return;
-                await api('acknowledge', {id: notice.id}); readyToast.hidden = true;
-                activityData = null; await pollActivity();
-            } catch (error) { card.append(element('p', error.message)); play.disabled = false; dismiss.disabled = false; }
-        };
-        play.onclick = () => act(true); dismiss.onclick = () => act(false); card.append(play, dismiss); return card;
+                const state = await api('early-play', {id, episode, prioritize});
+                if (!current()) break;
+                if (state.itemId) {
+                    await playItem(state.itemId, owner, current);
+                    break;
+                }
+                // Approval and metadata can arrive after the initial press.
+                if (state.prioritized) prioritize = false;
+                status.textContent = state.phase;
+            } catch (error) {
+                if (current()) {
+                    status.textContent = error.message;
+                    const retry = element('button', 'Retry playback');
+                    retry.onclick = () => { view.finish(); waitToPlay(id, episode, owner, title); };
+                    view.actions.append(retry);
+                }
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+        if (!cancelled) view.finish();
     }
-    function renderActivity(list, data, owner) {
+    function renderActivity(list, data, owner, includeImported = false) {
         list.replaceChildren();
-        const selections = data.selections.filter(row => !row.downloadComplete && row.phase !== 'ready');
+        const selections = data.selections.filter(row => includeImported || row.phase !== 'ready');
         const music = data.music ? {...data.music, selections: (data.music.selections || []).filter(row => !row.downloadComplete && !row.itemId)} : null;
         if (!selections.length && !music?.selections?.length && !data.musicError) list.append(element('p', 'No active downloads.'));
         for (const row of selections) {
@@ -501,9 +528,18 @@
                 const progress = element('progress'); progress.max = 100; progress.value = row.percent; progress.setAttribute('aria-label', 'Download progress'); info.append(progress);
                 info.append(element('div', `${row.percent}% · ${Math.round((row.speed || 0)/1024)} KiB/s · ${row.peers || 0} connected seeds`, 'mr-details'));
             }
+            const waiting = (row.playEpisodes || []).filter(n => !row.ready.some(item => !n || item.episode === n));
+            if (waiting.length) {
+                const select = element('select');
+                for (const n of waiting) { const option = element('option', 'Episode '+n); option.value = n; select.append(option); }
+                if (waiting.length > 1) { select.setAttribute('aria-label', 'Episode to play'); info.append(select); }
+                const play = element('button', 'Play');
+                play.onclick = () => waitToPlay(row.id, Number(select.value), owner, row.title);
+                info.append(play);
+            }
             for (const playable of row.ready) {
                 const play = element('button', 'Play '+(playable.title || 'now'));
-                play.onclick = () => playItem(playable.id, owner).catch(error => window.JellyfinEnhanced?.toast?.(error.message));
+                play.onclick = () => (row.playEpisodes ? waitToPlay(row.id, playable.episode ?? 0, owner, row.title) : playItem(playable.id, owner)).catch(error => window.JellyfinEnhanced?.toast?.(error.message));
                 info.append(play, element('div', badges(playable), 'mr-badges'));
             }
             if (row.canReplace || ['failed', 'cancelled'].includes(row.state)) {
@@ -544,8 +580,7 @@
     async function pollActivity() {
         const owner = window.ApiClient?.getCurrentUserId?.();
         if (owner !== activityOwner) {
-            activityOwner = owner; activityData = null; activityGeneration++; activityBusy = false; toasted = new Set();
-            readyMenu.replaceChildren(); readyToast.replaceChildren(); readyToast.hidden = true; controlsToggle.textContent = 'Media';
+            activityOwner = owner; activityData = null; activityGeneration++; activityBusy = false;
             document.querySelectorAll('.mr-activity-dialog').forEach(node => node.remove());
             controlsMenu.hidden = true; controlsToggle.setAttribute('aria-expanded', 'false');
             document.querySelectorAll('.mr-inline-activity').forEach(node => node.remove());
@@ -555,14 +590,7 @@
         try {
             const data = await api('activity');
             if (generation !== activityGeneration || owner !== window.ApiClient?.getCurrentUserId?.()) return;
-            activityData = data; readyMenu.replaceChildren();
-            for (const notice of data.notifications) readyMenu.append(readyCard(notice, owner));
-            controlsToggle.textContent = data.notifications.length ? `Media (${data.notifications.length})` : 'Media';
-            const fresh = data.notifications.find(n => !toasted.has(n.id));
-            if (fresh) {
-                toasted.add(fresh.id); readyToast.replaceChildren(readyCard(fresh, owner)); readyToast.hidden = false;
-                clearTimeout(toastTimer); toastTimer = setTimeout(() => { readyToast.hidden = true; }, 12000);
-            }
+            activityData = data;
             inlineActivity();
             document.dispatchEvent(new CustomEvent('media:activity', {detail: {owner, data}}));
         } catch { /* Keep the last known view; its refresh button reports errors. */ }
@@ -573,7 +601,7 @@
         view.panel.closest('.mr-overlay').classList.add('mr-activity-dialog');
         const list = element('div'), status = element('p', '', 'mr-status');
         const refresh = element('button', 'Refresh'); view.actions.append(refresh); view.panel.append(status, list);
-        const render = data => { if (view.panel.isConnected && owner === window.ApiClient?.getCurrentUserId?.()) renderActivity(list, data, owner); };
+        const render = data => { if (view.panel.isConnected && owner === window.ApiClient?.getCurrentUserId?.()) renderActivity(list, data, owner, true); };
         refresh.onclick = async () => {
             refresh.disabled = true;
             try { const data = await api('activity'); render(data); status.textContent = 'Only your requests are shown. Replacements require your confirmation.'; }

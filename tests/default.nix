@@ -2,12 +2,15 @@
 let
   python = pkgs.python3.withPackages (p: [ p.json5 ]);
 in {
+  vps-install = vps.config.system.build.installTest;
   vps-config = vps.pkgs.runCommand "vps-config-checks" {
     nativeBuildInputs = [ vps.config.services.caddy.package vps.pkgs.python3 ];
   } ''
     export XDG_DATA_HOME="$TMPDIR/data"
     export XDG_CONFIG_HOME="$TMPDIR/config"
-    caddy validate --adapter caddyfile --config ${vps.config.services.caddy.configFile}
+    # Validate the virtual hosts with writable access logs in the sandbox.
+    sed "s|/var/log/caddy/|$TMPDIR/|g" ${vps.config.services.caddy.configFile} > Caddyfile
+    caddy validate --adapter caddyfile --config Caddyfile
     python - <<'PY'
     import json
     cfg = json.loads(${builtins.toJSON (builtins.toJSON {
@@ -15,6 +18,7 @@ in {
       ssh = vps.config.services.openssh.settings;
       interfaces = vps.config.services.media-stack.jellyfinLanInterfaces;
       requires = vps.config.systemd.services.caddy.requires;
+      wants = vps.config.systemd.services.caddy.wants;
       sharedPackages = builtins.all (name: vps.pkgs.${name}.outPath == pkgs.${name}.outPath)
         [ "jellyfin" "jellyfin-web" "seerr" "radarr" "sonarr" "lidarr" "bazarr" ];
     })})
@@ -23,7 +27,8 @@ in {
     assert not cfg['ssh']['PasswordAuthentication']
     assert not cfg['ssh']['KbdInteractiveAuthentication']
     assert cfg['ssh']['PermitRootLogin'] == 'prohibit-password'
-    assert 'media-stack-setup.service' in cfg['requires']
+    assert 'media-stack-setup.service' in cfg['wants']
+    assert 'media-stack-setup.service' not in cfg['requires']
     assert cfg['sharedPackages'], 'Both hosts must use the same pinned media packages'
     PY
     touch "$out"
@@ -54,7 +59,7 @@ in {
   '';
 
   updater = pkgs.runCommand "updater-checks" {
-    nativeBuildInputs = [ pkgs.python3 pkgs.git pkgs.bash pkgs.shellcheck pkgs.actionlint pkgs.age ];
+    nativeBuildInputs = [ pkgs.python3 pkgs.git pkgs.bash pkgs.shellcheck pkgs.actionlint ];
   } ''
     cp -R ${../scripts} scripts
     cp -R ${./.} tests
@@ -90,17 +95,21 @@ in {
       boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
       virtualisation = { memorySize = 4096; cores = 2; };
       users.users.brenoslivio.password = "test-only";
+      # Existing folders used to trigger a GVfs write before the user logged in.
+      systemd.tmpfiles.rules = [ "d /home/brenoslivio/Documents 0755 brenoslivio users -" ];
       # Console test has no graphical session or personal network credentials.
       services.displayManager.sddm.enable = lib.mkForce false;
       services.xserver.enable = lib.mkForce false;
       systemd.services.NetworkManager-wait-online.enable = lib.mkForce false;
       networking.networkmanager.ensureProfiles.profiles = lib.mkForce {};
       nix.gc.automatic = lib.mkForce false;
+      environment.etc."storage_vm.py".source = ./storage_vm.py;
       home-manager.users.brenoslivio.systemd.user.timers.dotfiles-update-check.Install.WantedBy = lib.mkForce [];
     };
     testScript = ''
       start_all()
       machine.wait_for_unit("multi-user.target")
+      machine.succeed("test -d /home/brenoslivio/Documents")
       machine.wait_for_unit("home-manager-brenoslivio.service")
       machine.wait_for_unit("NetworkManager.service")
       machine.wait_for_unit("dbus.service")
@@ -121,6 +130,27 @@ in {
       machine.succeed("su - brenoslivio -c 'dotfiles-update status'")
       machine.succeed(f"su - brenoslivio -c 'env XDG_RUNTIME_DIR=/run/user/{uid} systemctl --user start pipewire.service wireplumber.service'")
       machine.succeed(f"su - brenoslivio -c 'env XDG_RUNTIME_DIR=/run/user/{uid} systemctl --user is-active pipewire.service wireplumber.service'")
+      with subtest("Storage checks on a small disposable filesystem"):
+          machine.succeed("systemctl is-active dotfiles-verify.timer")
+          machine.succeed("mkdir /run/storage-test && mount -t tmpfs -o size=64M tmpfs /run/storage-test")
+          machine.succeed("${pkgs.python3}/bin/python3 /etc/storage_vm.py ${(import ../scripts/updater-package.nix { inherit pkgs; })}/libexec")
+          machine.succeed("umount /run/storage-test")
+      with subtest("Temporary LAN policy on IPv4 and IPv6"):
+          machine.fail("systemctl is-active syncplay.service")
+          machine.succeed("systemctl stop ahimsa-lan.timer")
+          machine.succeed("ip netns add guest; ip link add lan0 type veth peer name client0 netns guest")
+          machine.succeed("nmcli device set lan0 managed no; ip link set lan0 up; ip netns exec guest ip link set client0 up")
+          machine.succeed("ip addr add 192.0.2.1/24 dev lan0; ip netns exec guest ip addr add 192.0.2.2/24 dev client0")
+          machine.succeed("ip -6 addr add fd00:1234::1/64 dev lan0 nodad; ip netns exec guest ip -6 addr add fd00:1234::2/64 dev client0 nodad")
+          machine.succeed("${pkgs.python3}/bin/python3 -m http.server 1716 --bind :: >/dev/null 2>&1 &")
+          machine.wait_until_succeeds("curl -sf http://127.0.0.1:1716/ >/dev/null")
+          for addr in ["192.0.2.1", "[fd00:1234::1]"]:
+              probe = f"ip netns exec guest curl -fs --connect-timeout 1 http://{addr}:1716/ >/dev/null"
+              machine.fail(probe)
+              machine.succeed("nft 'add element inet nixos-fw ahimsa_lan { \"lan0\" timeout 45s }'")
+              machine.succeed(probe)
+              machine.succeed("systemctl start ahimsa-lan.service")
+              machine.fail(probe)
     '';
   };
 }

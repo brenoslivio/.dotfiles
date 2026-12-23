@@ -39,24 +39,24 @@ Row {
     Rectangle {
         id: resources
         width: metrics.width; height: metrics.height; radius: 7
-        color: resourcePopup.visible || memoryButton.hovered || cpuButton.hovered ? Ink.selection : "transparent"
+        color: resourcePopup.visible || memoryButton.hovered || cpuButton.hovered || diskButton.hovered
+            ? Ink.selection : "transparent"
         component MetricButton: TaskButton {
             required property string metric
+            required property string symbol
             required property var sample
             id: metricButton
             minimumWidth: metricLabel.implicitWidth + 2 * padding
-            padding: 3; color: "transparent"; richHint: true
-            TextMetrics { id: fullScale; font: reading.font; text: "100%" }
+            padding: 2; color: "transparent"; richHint: true
             Row {
                 id: metricLabel
-                anchors.centerIn: parent; spacing: 4
-                SettingsIcon { width: 17; anchors.verticalCenter: parent.verticalCenter; symbol: metricButton.metric === "Memory" ? "ram" : "cpu" }
+                anchors.centerIn: parent; spacing: 1
+                SettingsIcon { width: 16; anchors.verticalCenter: parent.verticalCenter; symbol: metricButton.symbol }
                 Text {
-                    id: reading
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.ceil(fullScale.advanceWidth); horizontalAlignment: Text.AlignRight
+                    width: 28; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 10
                     text: (metricButton.sample.text ?? "–") + "%"
-                    color: Ink.muted; font.family: "Inter"; font.pixelSize: 13
+                    color: Ink.muted; font.family: "Inter"; font.pixelSize: 12
                 }
             }
             hint: resourcePopup.visible ? "" : sample.tooltip ?? ""
@@ -65,8 +65,9 @@ Row {
         }
         Row {
             id: metrics
-            MetricButton { id: memoryButton; metric: "Memory"; sample: controls.state.memory }
-            MetricButton { id: cpuButton; metric: "CPU"; sample: controls.state.cpu }
+            MetricButton { id: memoryButton; metric: "Memory"; symbol: "ram"; sample: controls.state.memory }
+            MetricButton { id: cpuButton; metric: "CPU"; symbol: "cpu"; sample: controls.state.cpu }
+            MetricButton { id: diskButton; metric: "Disk"; symbol: "drive-harddisk"; sample: controls.state.memory.disk ?? {} }
         }
         Rectangle {
             visible: resourcePopup.visible; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
@@ -82,12 +83,22 @@ Row {
     }
     TaskButton {
         id: settings
+        readonly property string vpnHint: controls.state.vpn.activeNames ? "VPN connected: " + controls.state.vpn.activeNames : ""
         underlineWidth: width - 2 * padding
         minimumWidth: indicators.implicitWidth + 14
         Row {
             id: indicators
             anchors.centerIn: parent; spacing: 6
-            StatusIcon { symbol: quick.wifiIcon }
+            StatusIcon {
+                symbol: quick.wifiIcon
+                Rectangle {
+                    visible: settings.vpnHint !== ""
+                    anchors { right: parent.right; bottom: parent.bottom }
+                    width: 12; height: width; radius: width / 2
+                    color: Ink.panel
+                    SettingsIcon { anchors.centerIn: parent; width: 16; symbol: "system-lock-screen"; color: Ink.lavender }
+                }
+            }
             StatusIcon { symbol: quick.bluetoothIcon }
             StatusIcon {
                 visible: quick.brightness != null; symbol: quick.brightnessIcon
@@ -101,8 +112,8 @@ Row {
             StatusIcon { visible: !!quick.battery; symbol: quick.batteryIcon }
             StatusIcon { symbol: "system-shutdown"; color: Ink.lavender }
         }
-        Accessible.name: "Quick Settings"
-        hint: quick.visible ? "" : ["Quick Settings",
+        Accessible.name: settings.vpnHint ? "Quick Settings, " + settings.vpnHint : "Quick Settings"
+        hint: quick.visible ? "" : ["Quick Settings", settings.vpnHint,
             quick.brightness != null ? "Brightness · " + quick.brightness + "%" : "",
             quick.battery ? "Battery · " + quick.battery.tooltip : ""].filter(Boolean).join("\n")
         selected: quick.visible

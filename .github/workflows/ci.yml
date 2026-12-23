@@ -10,18 +10,48 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  cache-prepare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, actions: read, pull-requests: read}
+    environment: nix-cache
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - name: Publish reusable outputs of the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOTFILES_FLAKE: git+file://${{ github.workspace }}?rev=${{ github.sha }}
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          NIX_CACHE_UPLOAD_KEY: ${{ secrets.NIX_CACHE_UPLOAD_KEY }}
+          NIX_CACHE_AGE_KEY: ${{ secrets.NIX_CACHE_AGE_KEY }}
+        run: nix shell --no-update-lock-file --inputs-from . nixpkgs#age -c python3 scripts/nix_cache.py promote
   checks:
+    # Run alongside promotion. Only previously published paths may be available.
+    environment: ${{ github.event_name == 'push' && 'nix-cache' || 'ci-unprivileged' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {fetch-depth: 0, persist-credentials: false}
-      - uses: ./.github/actions/nix-setup
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - name: Use private cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          NIX_CACHE_NETRC: ${{ secrets.NIX_CACHE_NETRC }}
+        run: bash scripts/use-cache.sh
       - name: Shared evaluation and fast checks
         env:
           DOTFILES_FLAKE: git+file://${{ github.workspace }}?rev=${{ github.sha }}
-        run: /usr/bin/time -v bash scripts/check.sh quick
+        run: /usr/bin/time -v bash scripts/check.sh shared
   ahimsa-build:
+    needs: cache-prepare
+    if: ${{ !cancelled() }}
+    environment: ${{ github.event_name == 'push' && 'nix-cache' || 'ci-unprivileged' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -30,7 +60,13 @@ jobs:
       - uses: ./.github/actions/nix-setup
         with:
           kvm: 'true'
-      - name: Build desktop, Home Manager, and desktop VM
+      - name: Use private cache
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          NIX_CACHE_NETRC: ${{ secrets.NIX_CACHE_NETRC }}
+        run: bash scripts/use-cache.sh
+      - name: Build desktop and Home Manager, check generated files, notifications and VMs
         env:
           DOTFILES_FLAKE: git+file://${{ github.workspace }}?rev=${{ github.sha }}
         run: /usr/bin/time -v bash scripts/check.sh ahimsa
@@ -54,7 +90,23 @@ jobs:
           path: manifest.json
           if-no-files-found: error
           retention-days: 90
+      - name: Export eligible cache outputs
+        if: >-
+          github.event_name == 'push' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+           (github.event.pull_request.user.id == 26483295 ||
+            (github.event.pull_request.user.id == 359705493 && github.head_ref == 'automation/flake-update')))
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/cache-export
+        with:
+          host: ahimsa
+          signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          upload-key: ${{ secrets.NIX_CACHE_UPLOAD_KEY }}
   vps-build:
+    needs: cache-prepare
+    if: ${{ !cancelled() }}
+    environment: ${{ github.event_name == 'push' && 'nix-cache' || 'ci-unprivileged' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -63,6 +115,12 @@ jobs:
       - uses: ./.github/actions/nix-setup
         with:
           kvm: 'true'
+      - name: Use private cache
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          NIX_CACHE_NETRC: ${{ secrets.NIX_CACHE_NETRC }}
+        run: bash scripts/use-cache.sh
       - name: Build server and validate proxy/VPN isolation
         env:
           DOTFILES_FLAKE: git+file://${{ github.workspace }}?rev=${{ github.sha }}
@@ -87,6 +145,19 @@ jobs:
           path: manifest.json
           if-no-files-found: error
           retention-days: 90
+      - name: Export eligible cache outputs
+        if: >-
+          github.event_name == 'push' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+           (github.event.pull_request.user.id == 26483295 ||
+            (github.event.pull_request.user.id == 359705493 && github.head_ref == 'automation/flake-update')))
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/cache-export
+        with:
+          host: ahimsa-vps
+          signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          upload-key: ${{ secrets.NIX_CACHE_UPLOAD_KEY }}
   ahimsa-ready:
     if: always()
     needs: [checks, ahimsa-build, vps-build]

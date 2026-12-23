@@ -37,6 +37,16 @@ public sealed class Filter : IStartupFilter
         app.Use(async (context, proceed) =>
         {
             var path = context.Request.Path.Value ?? "";
+            if (context.Request.Path.StartsWithSegments("/share/album"))
+            {
+                context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+                if (context.Request.Headers["Sec-Fetch-Site"] == "cross-site" && !HttpMethods.IsGet(context.Request.Method))
+                {
+                    context.Response.StatusCode = 403;
+                    return;
+                }
+            }
             if (HttpMethods.IsGet(context.Request.Method) &&
                 (path.EndsWith("/web", StringComparison.OrdinalIgnoreCase) ||
                  path.EndsWith("/web/", StringComparison.OrdinalIgnoreCase) ||
@@ -92,6 +102,9 @@ public sealed class Filter : IStartupFilter
                         using var music = Assembly.GetExecutingAssembly().GetManifestResourceStream("MediaReleases.music.js")!;
                         await buffer.WriteAsync(Encoding.UTF8.GetBytes("\n;\n"));
                         await music.CopyToAsync(buffer);
+                        using var sharing = Assembly.GetExecutingAssembly().GetManifestResourceStream("MediaReleases.album-share.js")!;
+                        await buffer.WriteAsync(Encoding.UTF8.GetBytes("\n;\n"));
+                        await sharing.CopyToAsync(buffer);
                     }
                     context.Response.Headers.Remove("ETag");
                     context.Response.Headers["Cache-Control"] = "no-store";
@@ -138,7 +151,7 @@ public sealed class ReleasesController : ControllerBase
 
     [HttpPost("{actionName}")]
     public Task<IActionResult> Post(string actionName) =>
-        actionName is "search" or "episodes" or "select" or "cancel" or "acknowledge" or "removal-preview" or "item-removal-preview" or "remove" or "subtitle-search" or "subtitle-download" or "subtitle-status" or "personal-action" or "personal-movie" or "personal-next-up-action" or "music-search" or "music-artist" or "music-album" or "music-releases" or "music-select" or "music-removal-preview" or "music-remove" ? Forward(actionName, HttpMethod.Post) : Task.FromResult<IActionResult>(NotFound());
+        actionName is "early-play" or "search" or "episodes" or "select" or "cancel" or "acknowledge" or "removal-preview" or "item-removal-preview" or "remove" or "subtitle-search" or "subtitle-download" or "subtitle-status" or "personal-action" or "personal-movie" or "personal-next-up-action" or "music-search" or "music-artist" or "music-album" or "music-releases" or "music-select" or "music-removal-preview" or "music-remove" ? Forward(actionName, HttpMethod.Post) : Task.FromResult<IActionResult>(NotFound());
 
     private async Task<IActionResult> Forward(string action, HttpMethod method)
     {

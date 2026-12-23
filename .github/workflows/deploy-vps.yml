@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
+    environment: nix-cache
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -35,6 +36,12 @@ jobs:
         run: python3 scripts/ci_vps_deploy.py verify
       - uses: ./.github/actions/nix-setup
         if: steps.revision.outputs.current == 'true'
+      - name: Use private cache
+        if: steps.revision.outputs.current == 'true'
+        continue-on-error: true
+        env:
+          NIX_CACHE_NETRC: ${{ secrets.NIX_CACHE_NETRC }}
+        run: bash scripts/use-cache.sh
       - name: Configure dedicated deployment SSH identity
         if: steps.revision.outputs.current == 'true'
         env:
@@ -46,31 +53,16 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/vps_deploy
           cp config/vps-known-hosts ~/.ssh/known_hosts
           cat > ~/.ssh/config <<'EOF'
-          Host 95.217.8.248
+          Host 62.83.194.53
             IdentityFile ~/.ssh/vps_deploy
             IdentitiesOnly yes
             StrictHostKeyChecking yes
             ForwardAgent no
           EOF
-      - name: Prepare tested system and encrypted backup
-        id: prepare
+      - name: Deploy, verify and confirm
         if: steps.revision.outputs.current == 'true'
-        run: nix shell --no-update-lock-file --no-write-lock-file --inputs-from . nixpkgs#age -c python3 scripts/ci_vps_deploy.py prepare
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        id: backup
-        if: steps.prepare.outputs.prepared == 'true'
-        with:
-          name: vps-backup-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/vps-deploy/encrypted/*.age
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-      - name: Activate, verify and confirm
-        if: steps.prepare.outputs.prepared == 'true'
-        env:
-          BACKUP_ARTIFACT_ID: ${{ steps.backup.outputs.artifact-id }}
-        run: python3 scripts/ci_vps_deploy.py activate
-      - name: Remove runner credentials and plaintext backup
+        run: python3 scripts/ci_vps_deploy.py deploy
+      - name: Remove runner credentials and deployment state
         if: always()
         run: |
           rm -f ~/.ssh/vps_deploy

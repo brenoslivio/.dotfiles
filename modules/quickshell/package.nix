@@ -2,7 +2,7 @@
 
 let
   inherit (pkgs) lib;
-  papirus = pkgs.papirus-icon-theme.override { color = "magenta"; };
+  papirus = pkgs.papirus-icon-theme;
   python = pkgs.python3.withPackages (ps: [ ps.inotify-simple ps.pulsectl ]);
   sources = lib.fileset.toSource {
     root = ../../scripts;
@@ -84,6 +84,8 @@ let
     brightness = [ "${pkgs.brightnessctl}/bin/brightnessctl" "-c" "backlight" "set" ];
     spectrum = [ "${python}/bin/python3" "${./spectrum.py}" "${pkgs.cava}/bin/cava" "-p" "${./cava.conf}" ];
     capture = [ (toString capture) ];
+    bluetooth = [ "${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3" "${./bluetooth.py}" ];
+    bluetoothPower = [ "${pkgs.systemd}/bin/busctl" "--system" "set-property" "org.bluez" ];
     bluetoothDevice = [ "${pkgs.systemd}/bin/busctl" "--system" "--timeout=30s" "call" "org.bluez" ];
     bluetoothPair = [ "${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3" "${./bluetooth_pair.py}" ];
     obsidian = [ "${pkgs.obsidian}/bin/obsidian" ];
@@ -102,7 +104,7 @@ let
     cp -L "$icons"/battery-[0-9]*-symbolic.svg "$icons"/display-brightness-{off,low,medium,high}-symbolic.svg "$out/"
     cp -L "$icons"/weather-clear-night-symbolic.svg "$out/"
     cp -L "$icons"/network-vpn-symbolic.svg "$out/"
-    cp -L "$icons/../devices"/{ram,cpu,video-display}-symbolic.svg "$out/"
+    cp -L "$icons/../devices"/{ram,cpu,drive-harddisk,video-display}-symbolic.svg "$out/"
     cp -L "$icons"/{audio-volume-{high,muted},microphone-sensitivity-{high,muted},display-brightness,bluetooth-{disabled,active,paired},network-wireless-{disabled,offline,signal-{excellent,good,ok,weak}}}-symbolic.svg "$out/"
     cp -L ${papirus}/share/icons/Papirus-Dark/24x24/symbolic/status/{appointment-soon,battery-low,battery-caution}-symbolic.svg "$out/"
     echo 'var commands = ${builtins.toJSON commands}' > "$out/Config.js"
@@ -110,7 +112,8 @@ let
     sed -nE 's/^@define-color desktop_([a-z]+) (#[a-fA-F0-9]+);$/var \1 = "\2";/p' \
       ${../desktop-theme/palette.css} > "$out/Palette.js"
   '';
+  # Internal debug traces otherwise accumulate in $XDG_RUNTIME_DIR across panel restarts.
   panel = pkgs.writeShellScriptBin "quickshell-panel" ''
-    exec ${pkgs.quickshell}/bin/qs -n -p ${ui} "$@"
+    exec ${pkgs.quickshell}/bin/qs -n --no-detailed-logs -p ${ui} "$@"
   '';
 in panel.overrideAttrs { passthru = { inherit audio focus updates ui; }; }

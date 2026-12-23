@@ -10,6 +10,8 @@ PanelWindow {
     required property PanelWindow bar
     required property var state
     required property Item button
+    readonly property var disk: state.memory.disk ?? {}
+    readonly property color diskColor: disk.freeGiB < 10 ? "#ff8290" : disk.freeGiB < 25 ? "#f9d67a" : Ink.lavender
     property string ranking: "Memory"
     function close() { state.controlPopup = null }
 
@@ -104,9 +106,22 @@ PanelWindow {
                     Caption {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                         text: popup.state.memory.total ? popup.state.memory.used + " of " + popup.state.memory.total +
-                            " used · " + popup.state.memory.available + " available" : "Reading memory…"
+                            " used, " + popup.state.memory.available + " available" : "Reading memory…"
                     }
                     Caption { text: "Swap   " + (popup.state.memory.swap ?? "–") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Caption { text: "Disk /"; color: Ink.text; font.weight: Font.DemiBold }
+                        Caption { Layout.fillWidth: true; text: popup.disk.used ? popup.disk.used + " used" : "Reading…" }
+                        Caption { color: popup.diskColor; text: popup.disk.available ? popup.disk.available + " free" : "" }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true; implicitHeight: 6; radius: 3; color: Ink.field
+                        Rectangle {
+                            width: parent.width * (popup.disk.fraction ?? 0)
+                            height: parent.height; radius: 3; color: popup.diskColor
+                        }
+                    }
                     Caption { text: "Logical CPUs"; color: Ink.text; font.weight: Font.DemiBold; Layout.topMargin: 4 }
                     GridLayout {
                         Layout.fillWidth: true; columns: 4; rowSpacing: 4; columnSpacing: 8

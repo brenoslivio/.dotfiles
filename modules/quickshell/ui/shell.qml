@@ -77,6 +77,12 @@ ShellRoot {
     property var memory: ({})
     property var cpu: ({})
     property var hardware: ({})
+    property var bluetoothAdapter: null
+    Feed {
+        command: Config.commands.bluetooth
+        onLine: data => root.bluetoothAdapter = JSON.parse(data)
+        onExited: root.bluetoothAdapter = null
+    }
     readonly property alias vpn: vpnControl
     VpnControl { id: vpnControl }
     readonly property alias brightnessControl: brightnessWriter

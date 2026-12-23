@@ -1,6 +1,7 @@
 { pkgs, ... }:
 
 let
+  updater = import ../../scripts/updater-package.nix { inherit pkgs; };
   panel = import ./package.nix { inherit pkgs; };
   panelControl = pkgs.writeShellScript "toggle-panel" ''
     set -eu
@@ -55,12 +56,23 @@ in {
     Service = {
       Type = "dbus";
       BusName = "org.freedesktop.Notifications";
+      # Quickshell picks its network backend at startup. Keep the panel usable if NetworkManager is absent.
+      ExecStartPre = "-${pkgs.glib.bin}/bin/gdbus wait --system --timeout=5 org.freedesktop.NetworkManager";
       ExecStart = "${panel}/bin/quickshell-panel";
       Restart = "on-failure";
       RestartSec = 2;
       TimeoutStopSec = "4s";
     };
     Install.WantedBy = [ "wayland-session@hyprland.desktop.target" ];
+  };
+  systemd.user.services.dotfiles-storage = {
+    Unit.Description = "Notify about laptop storage and recovery changes";
+    Service = { Type = "oneshot"; ExecStart = "${updater}/bin/dotfiles-clean --notify"; };
+  };
+  systemd.user.timers.dotfiles-storage = {
+    Unit.PartOf = [ "graphical-session.target" ];
+    Timer = { OnActiveSec = "5s"; OnUnitInactiveSec = "5min"; AccuracySec = "5s"; };
+    Install.WantedBy = [ "graphical-session.target" ];
   };
   systemd.user.services.dotfiles-update-check = {
     Unit.Description = "Refresh the desktop flake update indicator";

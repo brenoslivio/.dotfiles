@@ -93,6 +93,10 @@ class Broker:
         self.db.execute("UPDATE choices SET state='uncertain' WHERE state IN ('requesting','submitting')")
         self.db.commit()
         self.removal = removal_module.Removal(self, media, Problem)
+        self.early = None
+        if cfg.get('playbackView'):
+            from media_early import EarlyPlayback
+            self.early = EarlyPlayback(self)
         self.activity = activity_module.Activity(self, media, Problem)
         self.music = music_module.Music(self, media, Problem, personal_module.restricted, activity_module.torrent_hash)
 
@@ -137,6 +141,11 @@ class Broker:
         if item.get('Type') not in ('Movie', 'Episode') or not item.get('Path'):
             raise Problem('Open an imported movie or an individual episode.')
         path = Path(item['Path']).resolve()
+        published = self.early.published().get(path) if self.early else None
+        if published:
+            if not published.get('imported'):
+                raise Problem('External subtitle search becomes available after library import.')
+            path = Path(published['imported']).resolve()
         if not path.is_relative_to((Path(self.cfg['root'])/'library').resolve()) or not path.is_file():
             raise Problem('This file is outside the managed media library.', 403)
         stat = path.stat()
@@ -173,7 +182,15 @@ class Broker:
         self.db.execute('DELETE FROM subtitle_choices WHERE created < ?', (time.time()-900,))
         results = []
         languages = {'pt-br': 'pb', 'pob': 'pb', 'pb': 'pb', 'en': 'en', 'eng': 'en'}
-        for row in rows[:250]:
+        seen = set()
+        for row in rows:
+            info_hash = activity_module.torrent_hash(row.get('infoHash'))
+            scope = (info_hash, row.get('seasonNumber'), tuple(sorted(row.get('episodeNumbers') or [])), bool(row.get('fullSeason')))
+            if info_hash and scope in seen:
+                continue
+            seen.add(scope)
+            if len(result) == 250:
+                break
             language = languages.get(str(row.get('language', '')).lower().replace('_', '-'))
             if language not in self.cfg.get('subtitleLanguages', ['pb', 'en']) or not row.get('subtitle'):
                 continue
@@ -458,14 +475,23 @@ class Broker:
         rows = self.releases(ctx)
         result = []
         self.db.execute("DELETE FROM choices WHERE state='preview' AND created < ?", (time.time()-900,))
-        for row in rows[:250]:
+        seen = set()
+        for row in rows:
+            info_hash = activity_module.torrent_hash(row.get('infoHash'))
+            scope = (info_hash, row.get('seasonNumber'), tuple(sorted(row.get('episodeNumbers') or [])), bool(row.get('fullSeason')))
+            if info_hash and scope in seen:
+                continue
+            seen.add(scope)
+            if len(result) == 250:
+                break
             token = secrets.token_urlsafe(24)
             data = {'context': ctx, 'release': row}
             if replacement:
                 data['replaces'] = replacement
             self.save(token, user['id'], 'preview', data)
             result.append({'id': token, 'title': row.get('title'), 'size': row.get('size'),
-                           'seeders': row.get('seeders'), 'indexer': row.get('indexer'),
+                           'seeders': None if not row.get('seeders') and 'indexer: comet' in str(row.get('indexer')).lower() else row.get('seeders'),
+                           'indexer': row.get('indexer'),
                            'descriptionUrl': media.release_description_url(row),
                            'quality': row.get('quality', {}).get('quality', {}).get('name'),
                            'rejections': release_blockers(row), 'warnings': rejection(row, ctx)})
@@ -622,6 +648,8 @@ class Broker:
 def serve(cfg):
     broker = Broker(cfg)
     personal = personal_module.Personal(broker, media, Problem) if cfg.get('personalHome') else None
+    if broker.early:
+        threading.Thread(target=broker.early.run, daemon=True).start()
     if personal:
         threading.Thread(target=personal.run, daemon=True).start()
         threading.Thread(target=personal.next_up.run, daemon=True).start()
@@ -710,11 +738,15 @@ def serve(cfg):
                                 result['musicError'] = 'Music status is temporarily unavailable.'
                         except Exception:
                             result['musicError'] = 'Music status is temporarily unavailable.'
+                elif self.command == 'POST' and self.path == '/early-play':
+                    if not broker.early or not broker.early.offered(user):
+                        raise Problem('Early playback is disabled.', 404)
+                    result = broker.early.status(user, self.headers, body.get('id'), body.get('episode'), body.get('prioritize') is True)
                 elif self.command == 'POST' and self.path == '/acknowledge':
                     token = body.get('id')
                     if not isinstance(token, str) or len(token) > 100:
                         raise Problem('Invalid notification.', 400)
-                    result = broker.activity.acknowledge(user, token)
+                    result = {'acknowledged': True}  # Older clients can dismiss a cached card.
                 elif self.command == 'GET' and self.path == '/removal-catalogue':
                     result = broker.removal.catalogue(user)
                 elif self.command == 'POST' and self.path == '/removal-preview':
@@ -742,7 +774,11 @@ def serve(cfg):
                         elif self.path == '/subtitle-status':
                             result = broker.subtitle_status(user, self.headers, token)
                         else:
-                            result = broker.select(user, token, body.get('confirmWarnings') is True) if self.path == '/select' else broker.cancel(user, token)
+                            if self.path == '/select':
+                                result = broker.select(user, token, body.get('confirmWarnings') is True)
+                                result['earlyPlayback'] = bool(broker.early and broker.early.offered(user))
+                            else:
+                                result = broker.cancel(user, token)
                 else:
                     raise Problem('Not found.', 404)
                 return result
@@ -769,4 +805,4 @@ def serve(cfg):
 
 
 if __name__ == '__main__':
-    serve(json.loads(Path('/etc/media-stack.json').read_text()))
+    serve(json.loads(Path(os.environ.get('MEDIA_RELEASE_CONFIG', '/etc/media-stack.json')).read_text()))
