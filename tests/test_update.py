@@ -225,7 +225,9 @@ class FailureBoundaryTests(unittest.TestCase):
             staging.symlink_to(SYSTEM)
             def command(*args, **kwargs):
                 self.assertTrue(staging.is_symlink())
-                if args[0] == "nix":
+                if args[0] != "nix-store":
+                    self.assertEqual(Path(args[1]).name, "build_report.py")
+                    self.assertIn("--json", args)
                     return json.dumps([{"outputs": {"out": SYSTEM}}])
                 self.assertEqual(args, ("nix-store", "--add-root", str(directory / "pending-system"), "--indirect", "--realise", SYSTEM))
                 return SYSTEM

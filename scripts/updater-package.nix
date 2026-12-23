@@ -4,14 +4,14 @@ pkgs.stdenvNoCC.mkDerivation {
   version = "1";
   src = pkgs.lib.fileset.toSource {
     root = ./.;
-    fileset = pkgs.lib.fileset.unions [ ./update.py ./vps_update.py ./storage.py ./maintenance.py ];
+    fileset = pkgs.lib.fileset.unions [ ./update.py ./build_report.py ./vps_update.py ./storage.py ./maintenance.py ];
   };
   dontUnpack = true;
   nativeBuildInputs = [ pkgs.makeWrapper ];
   installPhase = ''
     mkdir -p "$out/libexec" "$out/bin"
     cp "$src/update.py" "$out/libexec/update.py"
-    cp "$src"/{vps_update,storage,maintenance}.py "$out/libexec/"
+    cp "$src"/{build_report,vps_update,storage,maintenance}.py "$out/libexec/"
     chmod +x "$out/libexec/update.py"
     substituteInPlace "$out/libexec/update.py" \
       --replace-fail '#!/usr/bin/env python3' '#!${pkgs.python3}/bin/python3'
