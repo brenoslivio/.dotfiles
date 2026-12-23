@@ -95,6 +95,8 @@ in {
       boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
       virtualisation = { memorySize = 4096; cores = 2; };
       users.users.brenoslivio.password = "test-only";
+      # Existing folders used to trigger a GVfs write before the user logged in.
+      systemd.tmpfiles.rules = [ "d /home/brenoslivio/Documents 0755 brenoslivio users -" ];
       # Console test has no graphical session or personal network credentials.
       services.displayManager.sddm.enable = lib.mkForce false;
       services.xserver.enable = lib.mkForce false;
@@ -107,6 +109,7 @@ in {
     testScript = ''
       start_all()
       machine.wait_for_unit("multi-user.target")
+      machine.succeed("test -d /home/brenoslivio/Documents")
       machine.wait_for_unit("home-manager-brenoslivio.service")
       machine.wait_for_unit("NetworkManager.service")
       machine.wait_for_unit("dbus.service")

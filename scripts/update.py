@@ -213,7 +213,8 @@ def build_candidate(repo, sha, manifest, directory, home, host=HOST):
     attr = f"homeConfigurations.{USER}.activationPackage" if home else f"nixosConfigurations.{host}.config.system.build.toplevel"
     link = directory / ("pending-home" if home else "pending-system")
     staging = directory / ("building-home" if home else "building-system")
-    result = json.loads(run("nix", "build", "--json", "--no-update-lock-file", "--no-write-lock-file",
+    result = json.loads(run(sys.executable, str(Path(__file__).with_name("build_report.py")), host,
+                            "--json", "--no-update-lock-file", "--no-write-lock-file",
                             "--out-link", str(staging), f"{source_url(repo, sha)}#{attr}"))
     path = result[0]["outputs"]["out"]
     if path != manifest["home_path" if home else "system_path"]:
@@ -346,7 +347,9 @@ def main():
             run("sudo", "nixos-rebuild", "switch", "--store-path", path, capture=False)
         else:
             repo = Path(os.environ.get("DOTFILES_REPO", str(Path.home() / ".dotfiles"))).resolve()
+            start = time.monotonic()
             update(repo, directory, args.command == "home")
+            print(f"Update took {time.monotonic() - start:.1f}s including prompts.")
 
 
 if __name__ == "__main__":
