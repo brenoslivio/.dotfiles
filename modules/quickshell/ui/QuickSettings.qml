@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Networking
-import Quickshell.Bluetooth
+import Quickshell.Io
+import "Config.js" as Config
 import "Palette.js" as Ink
 
 PanelWindow {
@@ -21,8 +22,9 @@ PanelWindow {
     readonly property var wifi: Networking.devices.values.find(d => d.type === DeviceType.Wifi && d.connected)
         || Networking.devices.values.find(d => d.type === DeviceType.Wifi) || null
     readonly property var network: wifi?.networks.values.find(n => n.connected) || null
-    readonly property var adapter: Bluetooth.defaultAdapter
-    readonly property var connectedDevice: adapter?.devices.values.find(d => d.connected) ?? null
+    readonly property var adapter: state.bluetoothAdapter
+    readonly property var connectedDevices: adapter?.devices.filter(d => d.connected) ?? []
+    Process { id: powerSwitch }
     readonly property real wirelessPageHeight: Math.min(410, (screen?.height || 600) - margins.top
         - 14 - 2 * scroll.anchors.margins - header.height - contents.spacing)
     readonly property string wifiIcon: !Networking.wifiEnabled ? "network-wireless-disabled"
@@ -30,7 +32,7 @@ PanelWindow {
             (network.signalStrength > 0.75 ? "excellent" : network.signalStrength > 0.5 ? "good"
             : network.signalStrength > 0.25 ? "ok" : "weak")
     readonly property string bluetoothIcon: !adapter?.enabled ? "bluetooth-disabled"
-        : connectedDevice ? "bluetooth-paired" : "bluetooth-active"
+        : connectedDevices.length ? "bluetooth-paired" : "bluetooth-active"
     property string page: ""
     function close() { if (state.controlPopup === popup) state.controlPopup = null }
     function back() { if (page) page = ""; else close() }
@@ -144,9 +146,15 @@ PanelWindow {
                         SettingsTile {
                             label: "Bluetooth"; icon: popup.bluetoothIcon
                             powered: !!popup.adapter?.enabled
-                            canToggle: !!popup.adapter && popup.adapter.state !== BluetoothAdapterState.Blocked
-                            detail: !popup.adapter ? "Unavailable" : !powered ? "Off" : popup.connectedDevice?.name || "On"
-                            onToggled: popup.adapter.enabled = !powered
+                            canToggle: !!popup.adapter && !popup.adapter.blocked && !powerSwitch.running
+                            detail: !popup.adapter ? "Unavailable" : !powered ? "Off"
+                                : popup.connectedDevices.length > 1 ? popup.connectedDevices.length + " connected"
+                                : popup.connectedDevices[0]?.name || "On"
+                            onToggled: {
+                                powerSwitch.command = Config.commands.bluetoothPower.concat([
+                                    popup.adapter.path, "org.bluez.Adapter1", "Powered", "b", powered ? "false" : "true"])
+                                powerSwitch.running = true
+                            }
                             onOpenDetails: popup.page = "Bluetooth"
                         }
                     }

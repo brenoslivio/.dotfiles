@@ -21,6 +21,7 @@ let
   releasePlugin = import ./media-releases/package.nix { inherit pkgs; };
   uiRevision = builtins.substring 0 16 (builtins.hashString "sha256"
     (builtins.readFile ./media-releases/picker.js + builtins.readFile ./media-releases/personal.js + builtins.readFile ./media-releases/music.js
+      + builtins.readFile ./media-releases/album-share.js
       + builtins.readFile ./media-releases/Plugin.cs));
   mediaWeb = pkgs.runCommand "jellyfin-media-web-${uiRevision}" {} ''
     mkdir -p "$out/share"
@@ -432,6 +433,7 @@ in {
           environment.MEDIA_RELEASE_PORT = toString cfg.releasePort;
           environment.MEDIA_PERSONAL_HOME = if cfg.personalHome then "1" else "0";
           environment.MEDIA_MUSIC = if cfg.components.lidarr then "1" else "0";
+          environment.MEDIA_MUSIC_ROOT = mkIf cfg.components.lidarr "${cfg.root}/library/music";
           environment.MEDIA_UI_REVISION = uiRevision;
           preStart = lib.mkBefore (''
             ${helper}/bin/media-stack seed jellyfin

@@ -8,6 +8,16 @@
       url = "github:nix-community/home-manager/master";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    nixos-anywhere = {
+      url = "github:nix-community/nixos-anywhere";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.disko.follows = "disko";
+    };
   };
 
   outputs = inputs@{ self, nixpkgs, home-manager, ... }:
@@ -57,10 +67,10 @@
         ]);
 
       mkHost = hostName: nixpkgs.lib.nixosSystem {
-          inherit system;
-          specialArgs = specialArgsFor (hostMetadata hostName);
-          modules = sharedModules hostName ++ [ (hostPath hostName) ];
-        };
+        inherit system;
+        specialArgs = specialArgsFor (hostMetadata hostName);
+        modules = sharedModules hostName ++ [ (hostPath hostName) ];
+      };
 
       desktopHosts = builtins.filter (hostName: !(isServer hostName)) hostNames;
       userNames = lib.unique (map (hostName: (hostMetadata hostName).primaryUser) desktopHosts);
@@ -83,11 +93,31 @@
       homeConfigurations = lib.genAttrs userNames mkHome;
 
       packages.${system} = {
+        # The live ISO keeps its host keys. Upstream puts insecure defaults
+        # before --ssh-option, and OpenSSH uses the first value it reads.
+        nixos-anywhere = inputs.nixos-anywhere.packages.${system}.default.overrideAttrs {
+          postPatch = ''
+            substituteInPlace src/nixos-anywhere.sh \
+              --replace-fail '"-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no"' \
+                             '"-o" "StrictHostKeyChecking=yes"'
+          '';
+        };
+        ahimsa = import ./scripts/provision-ahimsa.nix {
+          inherit pkgs;
+          source = self.outPath;
+          disk = self.nixosConfigurations.ahimsa.config.disko.devices.disk.main;
+        };
+        ahimsa-vps = import ./scripts/provision-vps.nix {
+          inherit pkgs;
+          inherit (self.packages.${system}) nixos-anywhere;
+          source = self.outPath;
+          disks = self.nixosConfigurations.ahimsa-vps.config.disko.devices.disk;
+        };
         updater = import ./scripts/updater-package.nix { inherit pkgs; };
         quickshell-panel = import ./modules/quickshell/package.nix { inherit pkgs; };
       };
 
-      checks.${system} = import ./tests {
+      checks.${system} = { ahimsa-install = import ./tests/ahimsa-install.nix { inherit inputs system; }; } // import ./tests {
         inherit pkgs;
         home = self.homeConfigurations.brenoslivio;
         vmModules = sharedModules "ahimsa";

@@ -16,7 +16,7 @@ import urllib.parse
 import update as u
 
 HOST = 'ahimsa-vps'
-TARGET = 'root@95.217.8.248'
+TARGET = 'root@62.83.194.53'
 SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                '-o', 'PreferredAuthentications=publickey', '-o', 'ForwardAgent=no',
                '-o', 'ConnectTimeout=15', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
@@ -82,7 +82,7 @@ def assert_host(status):
         raise u.UpdateError('SSH target is not ahimsa-vps.')
 
 
-def offsite_backup(directory, status, helper, acknowledge=True):
+def offsite_backup(directory, status, helper):
     record = status.get('backup')
     if record is None:
         if not status.get('backup_ack'):
@@ -112,8 +112,7 @@ def offsite_backup(directory, status, helper, acknowledge=True):
     with destination.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != record['sha256']:
             raise u.UpdateError('Local backup checksum differs; activation refused.')
-    if acknowledge:
-        remote('ack', {'token': status['token'], 'sha256': record['sha256']}, helper)
+    remote('ack', {'token': status['token'], 'sha256': record['sha256']}, helper)
     print(f'Private backup saved locally: {destination}', flush=True)
     return destination
 
@@ -143,7 +142,12 @@ def confirm(directory, helper='/run/current-system/sw/bin/dotfiles-vps-control',
         manifest = u.evidence(status['sha'], HOST)
         if manifest['system_path'] != status['path']:
             raise u.UpdateError('The pending VPS system does not match CI.')
-    offsite_backup(directory, status, helper)
+    # An immediate switch verified its archive before activation. Only a
+    # separate manual confirmation needs to fetch the new boot-time backup.
+    if expected is None:
+        offsite_backup(directory, status, helper)
+    elif not status.get('backup_ack'):
+        raise u.UpdateError('VPS backup verification is missing.')
     public_health(helper)
     remote('confirm', {'token': status['token']}, helper, timeout=180)
     state = u.read_state(directory)
@@ -175,6 +179,11 @@ def update(repo, directory):
 
 
 def prepare_deployment(path, sha, manifest, directory):
+    # A build with the wrong static address could break SSH on activation.
+    uplink = Path(path) / 'etc/systemd/network/10-uplink.network'
+    address = TARGET.split('@')[1]
+    if not uplink.is_file() or not any(line.startswith(f'Address={address}/') for line in uplink.read_text().splitlines()):
+        raise u.UpdateError(f'Candidate network configuration does not match {TARGET}.')
     env = dict(os.environ, NIX_SSHOPTS=shlex.join(SSH_OPTIONS))
     # Local module outputs are unsigned. This authenticated root SSH transfer
     # follows CI/output verification; leave normal cache signature checks intact.

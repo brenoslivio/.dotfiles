@@ -54,9 +54,12 @@ TaskButton {
         Text {
             id: trackTitle
             anchors.verticalCenter: parent.verticalCenter; visible: !!text
-            FontMetrics { id: titleMetrics; font: trackTitle.font }
-            width: Math.min(implicitWidth, 185 + 20 * titleMetrics.averageCharacterWidth)
-            text: mediaButton.title; textFormat: Text.PlainText; elide: Text.ElideRight
+            width: Math.min(implicitWidth, 185)
+            text: {
+                const characters = Array.from(mediaButton.title)
+                return characters.length > 28 ? characters.slice(0, 27).join("") + "…" : mediaButton.title
+            }
+            textFormat: Text.PlainText; elide: Text.ElideRight
             font.family: "Inter"; font.pixelSize: 13; color: Ink.text
         }
         SettingsIcon { anchors.verticalCenter: parent.verticalCenter; width: 22; symbol: mediaButton.speakerIcon }

@@ -8,6 +8,7 @@ let
   };
   # Preserve existing desktop associations when Home Manager takes ownership.
   desktopDefaults = {
+    "inode/directory" = [ "nemo.desktop" ];
     "text/html" = [ "com.brave.Browser.desktop" ];
     "x-scheme-handler/http" = [ "com.brave.Browser.desktop" ];
     "x-scheme-handler/https" = [ "com.brave.Browser.desktop" ];
@@ -62,6 +63,7 @@ in
   '';
 
   home.packages = with pkgs; [
+    papirus-icon-theme
     # Qt packages and themes
     libsForQt5.qt5ct
     qt6Packages.qt6ct
@@ -132,7 +134,7 @@ in
     kdePackages.kate
     gnome-clocks
     proton-vpn
-    authenticator
+    proton-authenticator
 
     # Devices and audio
     android-tools # adb and fastboot for Android/Chromecast management
@@ -234,8 +236,8 @@ in
     };
 
     iconTheme = {
-      package = pkgs.papirus-icon-theme.override { color = "magenta"; };
-      name = "Papirus-Dark";
+      package = pkgs.callPackage ./desktop-theme/papirus.nix { };
+      name = "Papirus-Dark-Magenta";
     };
 
     font = {

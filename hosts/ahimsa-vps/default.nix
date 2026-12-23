@@ -1,113 +1,60 @@
-{ lib, pkgs, primaryUserEmail, ... }:
+{ lib, ... }:
 let
-  deploymentKey = "restrict ${lib.trim (builtins.readFile ../../config/vps-deploy-key.pub)}";
-  # Existing VPS administrator key; public, safe to keep in Git.
-  administratorKeys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM+eg7lGNdzVMiScG3nbI8qZQBebhJpGHFRjnXHBxx46"
-    # Dedicated GitHub deployment key: no forwarding, agent, X11, or PTY.
-    deploymentKey
-  ];
+  adminKey = lib.trim (builtins.readFile ../../config/vps-admin-key.pub);
 in {
-  imports = [
-    ./hardware.nix
-    ../../system/services/media-stack.nix
-    ../../system/services/public-playback.nix
-    ../../system/services/vps-updates.nix
-  ];
+  imports = [ ./hardware.nix ./services.nix ];
 
   boot.loader.systemd-boot = {
     enable = true;
     configurationLimit = 10;
   };
-  boot.loader.efi.canTouchEfiVariables = true;
   boot.kernelParams = [ "console=tty1" "console=ttyS0,115200n8" ];
 
   networking = {
     hostName = "ahimsa-vps";
-    useDHCP = false;
     useNetworkd = true;
+    useDHCP = false;
+    nameservers = [ "46.38.252.230" "46.38.225.230" "2a03:4000:0:1::e1e6" ];
   };
-  # Preserve the installed VPS's DHCPv4 and static IPv6 routing.
   systemd.network.networks."10-uplink" = {
-    matchConfig.MACAddress = "92:00:0a:77:04:79";
+    matchConfig.MACAddress = "8a:7f:ba:7f:d4:d8";
     networkConfig = {
-      DHCP = "ipv4";
+      DHCP = "no";
       IPv6AcceptRA = false;
     };
-    address = [ "2a01:4f9:c015:6265::1/64" ];
-    routes = [ { Gateway = "fe80::1"; GatewayOnLink = true; } ];
+    address = [
+      "62.83.194.53/22"
+      "2a03:4000:28:1b4a:887f:baff:fe7f:d4d8/64"
+    ];
+    routes = [
+      { Gateway = "62.83.192.1"; GatewayOnLink = true; }
+      { Gateway = "fe80::1"; GatewayOnLink = true; }
+    ];
     linkConfig.RequiredForOnline = "routable";
-  };
-  users.users.root.openssh.authorizedKeys.keys = administratorKeys;
-  # The first deployment uses a temporary copy in root's personal key file.
-  # Remove it only once both generations have the key, so first-deploy rollback
-  # retains GitHub's SSH access too.
-  system.activationScripts.vps-deployment-key = {
-    deps = [ "etc" ];
-    text = ''
-      ${pkgs.python3}/bin/python3 - <<'PY'
-      import os, tempfile
-      from pathlib import Path
-      key = ${builtins.toJSON deploymentKey}
-      managed = Path('/etc/ssh/authorized_keys.d/root')
-      previous = Path('/run/current-system/etc/ssh/authorized_keys.d/root')
-      bootstrap = Path('/root/.ssh/authorized_keys')
-      if all(p.exists() and key in p.read_text().splitlines() for p in (managed, previous)) and bootstrap.is_file() and not bootstrap.is_symlink():
-          lines = bootstrap.read_text().splitlines()
-          if key in lines:
-              with tempfile.NamedTemporaryFile('w', dir=bootstrap.parent, delete=False) as stream:
-                  stream.write("".join(line+'\n' for line in lines if line != key))
-                  temporary = stream.name
-              os.replace(temporary, bootstrap)
-      PY
-    '';
   };
 
   services.qemuGuest.enable = true;
   services.fstrim.enable = true;
-  services.journald.settings.Journal.SystemMaxUse = "200M";
-  zramSwap.enable = true;
-  services.caddy.email = primaryUserEmail;
+  users.users.root.openssh.authorizedKeys.keys = [ adminKey ];
+  system.stateVersion = "26.11";
 
-  virtualisation.oci-containers.backend = "docker";
-
-  services.media-stack = {
-    enable = true;
-    components.lidarr = true;
-    # Install the private Finland P2P WireGuard profile before deployment.
-    vpn = {
-      enable = true;
-      configFile = "/var/lib/private/proton-vpn/finland.conf";
-      portForwarding = true;
-    };
-    # Retain the original paths to simplify the later database/data migration.
-    root = "/srv/media-test";
-    budgetGiB = null;
-    minFreeGiB = 0;
-    memoryHigh = "2500M";
-    memoryMax = "3G";
-    cpuQuota = "180%";
-    maxSizeMBPerMinute = null;
-    allowAllQualities = true;
-    jellyfinAdmin = "breno";
-    viewers = [ "bianca" ];
-    autoApproveViewers = [];
-    viewerRenames = { partner = "bianca"; };
-    indexers = [ "yts" "knaben" "torrentdownload" ];
-    flaresolverr.enable = true;
-    comet.enable = true;
-    earlyPlaybackPilot = true;
-    automaticSearch = false;
-    manualReleaseSelection = true;
-    jellyfinEnhanced = true;
-    personalHome = true;
-    playbackPolish = true;
-    jellyfinDomain = "media.breno.science";
-    # Caddy reaches Jellyfin on loopback; keep the application port private.
-    jellyfinLanInterfaces = [];
-    subtitleLanguages = [ "pb" "en" ];
+  # Exercise the installed OS without starting public services or needing secrets.
+  disko.tests = {
+    extraConfig.disabledModules = [ ./services.nix ];
+    extraChecks = ''
+      machine.wait_for_unit("sshd.service")
+      machine.succeed("test $(hostname) = ahimsa-vps")
+      machine.succeed("findmnt -M / -t ext4", "findmnt -M /boot -t vfat")
+      machine.wait_for_unit("dev-mapper-swapfile.swap")
+      machine.succeed("test -b /dev/mapper/swapfile && test ! -e /dev/zram0")
+      for param, expected in {"enabled": "Y", "compressor": "lz4", "max_pool_percent": "20", "shrinker_enabled": "Y"}.items():
+          assert machine.succeed(f"cat /sys/module/zswap/parameters/{param}").strip() == expected
+      machine.succeed("grep -Fx '${adminKey}' /etc/ssh/authorized_keys.d/root")
+      settings = machine.succeed("sshd -T -f /etc/ssh/sshd_config").lower().splitlines()
+      assert "pubkeyauthentication yes" in settings
+      assert "passwordauthentication no" in settings
+      assert "kbdinteractiveauthentication no" in settings
+      assert "permitrootlogin prohibit-password" in settings
+    '';
   };
-
-  # Preserve the installed system's compatibility baseline.
-  system.stateVersion = "26.05";
 }

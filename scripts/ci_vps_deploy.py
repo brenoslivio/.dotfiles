@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy a successful main CI revision, after uploading an encrypted state backup."""
-import json
+"""Deploy a verified main revision while keeping application data on the VPS."""
 import os
 from pathlib import Path
 import subprocess
@@ -36,7 +35,7 @@ def output(name, value):
         stream.write(f'{name}={value}\n')
 
 
-def prepare(directory, manifest):
+def deploy(directory, manifest):
     sha = manifest['sha']
     path = u.build_candidate(Path.cwd(), sha, manifest, directory, False, vps.HOST)
     if not current_main(sha):
@@ -46,53 +45,29 @@ def prepare(directory, manifest):
     if pending is None:
         return
     helper = path + '/sw/bin/dotfiles-vps-control'
-    vps.remote('backup', {'token': pending['token']}, helper, timeout=1950)
-    status = vps.remote('status', helper=helper)
-    if any(status.get(key) != pending[key] for key in ('token', 'path', 'sha')):
-        raise u.UpdateError('VPS transaction changed during backup.')
-    backup = vps.offsite_backup(directory, status, helper, acknowledge=False)
-    if backup is None:
-        raise u.UpdateError('Automatic deployment requires a media state backup.')
-    encrypted = directory / 'encrypted'
-    encrypted.mkdir(mode=0o700, exist_ok=True)
-    subprocess.run(['age', '-R', 'config/vps-backup-recipients.txt', '-o',
-                    str(encrypted / (backup.name + '.age')), str(backup)], check=True)
-    output('prepared', 'true')
-
-
-def verify_backup_upload(artifact_id):
-    if not artifact_id.isdecimal():
-        raise u.UpdateError('Encrypted backup upload must finish before activation.')
-    artifact = u.api_json('actions/artifacts/' + artifact_id)
-    expected_name = f"vps-backup-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-    if (artifact.get('expired') or artifact.get('name') != expected_name
-            or str(artifact.get('workflow_run', {}).get('id')) != os.environ['GITHUB_RUN_ID']
-            or artifact.get('size_in_bytes', 0) <= 0):
-        raise u.UpdateError('Uploaded backup does not belong to this deployment.')
-
-
-def activate(directory, manifest):
-    pending = u.read_state(directory)['pending_system']
-    if pending['sha'] != manifest['sha'] or pending['path'] != manifest['system_path']:
-        raise u.UpdateError('Prepared deployment differs from CI evidence.')
-    verify_backup_upload(os.environ.get('BACKUP_ARTIFACT_ID', ''))
-    if not current_main(pending['sha']):
-        print('Skipped: main advanced before activation; backup retained.')
+    backup = vps.remote('backup', {'token': pending['token']}, helper, timeout=1950)
+    if not backup or backup.get('size', 0) <= 0 or not backup.get('sha256'):
+        raise u.UpdateError('Missing VPS recovery archive.')
+    checked = verified_manifest()
+    if checked is None:
         return
-    helper = pending['path'] + '/sw/bin/dotfiles-vps-control'
+    if checked['system_path'] != path or not current_main(sha):
+        raise u.UpdateError('CI revision or output changed during backup.')
     status = vps.remote('status', helper=helper)
-    if any(status.get(key) != pending[key] for key in ('token', 'path', 'sha')):
-        raise u.UpdateError('VPS transaction changed before backup acknowledgement.')
-    vps.offsite_backup(directory, status, helper)
+    if (status.get('phase') != 'prepared' or status.get('backup') != backup
+            or any(status.get(key) != pending[key] for key in ('token', 'path', 'sha'))):
+        raise u.UpdateError('VPS transaction changed during backup.')
+    # The VPS rechecks the archive checksum before permitting activation.
+    vps.remote('ack', {'token': pending['token'], 'sha256': backup['sha256']}, helper)
     vps.activate_prepared(directory)
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
-        stream.write(f"Deployed `{pending['sha']}` to `ahimsa-vps`; SSH, services and public HTTPS passed. No reboot.\n")
+        stream.write(f"Deployed `{sha}` to `ahimsa-vps`. SSH, services and public HTTPS passed. No reboot.\n")
 
 
 def main():
     os.umask(0o077)
     action = sys.argv[1]
-    if action not in {'verify', 'prepare', 'activate'}:
+    if action not in {'verify', 'deploy'}:
         raise u.UpdateError('Unknown deployment phase.')
     manifest = verified_manifest()
     if action == 'verify':
@@ -102,10 +77,7 @@ def main():
         return
     directory = Path(os.environ['RUNNER_TEMP']) / 'vps-deploy'
     directory.mkdir(mode=0o700, exist_ok=True)
-    if action == 'prepare':
-        prepare(directory, manifest)
-    else:
-        activate(directory, manifest)
+    deploy(directory, manifest)
 
 
 if __name__ == '__main__':

@@ -19,7 +19,7 @@
     };
     Service = {
       Type = "oneshot";
-      ExecStart = "${pkgs.kdePackages.kdeconnect-kde}/bin/kdeconnect-cli --disable-backend AsyncLinkProvider";
+      ExecStart = "${pkgs.kdePackages.kdeconnect-kde}/bin/kdeconnect-cli --disable-backend bluetooth";
       RemainAfterExit = true;
     };
     Install.WantedBy = [ "graphical-session.target" ];

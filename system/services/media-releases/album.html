@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Shared album</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#101516;color:#f4f1e6;font:16px/1.45 system-ui,sans-serif;min-height:100vh}
+main{max-width:860px;margin:auto;padding:32px clamp(18px,5vw,50px) 80px}
+header,section,.actions,.row,.brand{display:flex;align-items:center;gap:14px}
+header{justify-content:space-between;font-size:13px;color:#acc0bd;padding-bottom:24px}
+.brand{letter-spacing:.12em;font-size:12px;font-weight:700;text-transform:uppercase;color:#d5e7e1;gap:9px}
+.record{border-radius:50%;background:radial-gradient(circle,#111 4%,#82dfbd 5% 26%,#151b1c 27% 32%,transparent 33%),repeating-radial-gradient(#2e3739 0 2px,#1a2020 2px 4px)}
+.brand .record{width:27px;height:27px;border:1px solid #627870}
+section{gap:clamp(24px,5vw,46px);margin:16px 0 32px}
+#cover{width:34%;flex-shrink:0;aspect-ratio:1;background:#273634;padding:5%;box-shadow:0 14px 28px #0004;border-radius:9px;position:relative;overflow:hidden}
+#cover .record{width:100%;height:100%}
+img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.1;margin:0 0 .22em;letter-spacing:-.035em}
+h1,p,.track{overflow-wrap:anywhere}
+p{margin:6px 0;color:#acc0bd}
+#artist{font-size:1.15em;color:#e5ece9}
+.actions{margin-top:22px;flex-wrap:wrap;gap:10px}
+button,a,input{color:inherit;font:inherit}
+button,a{cursor:pointer;text-decoration:none}
+.pill,input{border-radius:24px;background:#202c2c;padding:11px 18px;border:1px solid #40524f;font-size:15px;font-weight:600}
+button.pill{background:#99e9c8;color:#0e271e;border-color:transparent}
+.pill:hover{filter:brightness(1.15)}
+#deck{padding:14px 18px;background:#1c2727;border-radius:15px;margin-bottom:24px}
+#playing{margin:0 0 10px;font-weight:600;color:#99e9c8}
+audio{display:block;width:100%;height:42px}
+.row{border-bottom:1px solid #2d3838;padding:12px 0;min-height:58px;font-variant-numeric:tabular-nums}
+.row:first-child{border-top:1px solid #2d3838}
+.track{display:flex;align-items:center;gap:12px;min-width:0;flex:1;padding:0;text-align:left;border:0;background:none}
+.track small{display:block}
+.num,.time,small{color:#9db0ac;font-size:14px}
+.num{width:2em;text-align:center;flex-shrink:0}
+.row a{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;font-size:22px}
+.row a:hover{background:#233331}
+button.track:hover,.row.active .track,.row.active .num,.row a:hover{color:#99e9c8}
+#notice{color:#f6d7a2;margin:18px 0}
+#unlock{margin:15vh auto 20px;max-width:390px}
+#unlock input{width:100%;margin:20px 0}
+@media(max-width:610px){section{display:block}#cover{width:min(62vw,260px);margin:0 auto 24px}header{font-size:11px}.row{gap:6px}.track{gap:5px}.num{width:1.7em}.brand{letter-spacing:.06em}.time,small{font-size:12px}}
+</style>
+<main>
+<header><span class="brand"><span class="record"></span>Shared album</span><span id="expiry"></span></header>
+<form id="unlock" hidden>
+<h1>Private album</h1>
+<label>Enter the password sent with the link<input type="password" required maxlength="128" id="password" autocomplete="off"></label>
+<button class="pill">Open album</button>
+</form>
+<p id="notice" role="status">Opening album…</p>
+<div id="album" hidden>
+<section>
+<div id="cover"><div class="record"></div><img id="image" alt="" hidden></div>
+<div><h1 id="title"></h1><p id="artist"></p><p id="meta"></p>
+<div class="actions"><button class="pill" id="play">▶ Play album</button><a class="pill" id="zip" download>Download ZIP</a></div>
+</div>
+</section>
+<div id="deck" hidden><p id="playing"></p><audio id="player" controls preload="none"></audio></div>
+<div id="tracks"></div>
+</div>
+</main>
+<script nonce="{{nonce}}">
+'use strict';
+const $ = id => document.getElementById(id);
+const base = location.pathname.replace(/\/$/, '') + '/';
+const key = location.hash.slice(1);
+const player = $('player');
+function node(tag, cls, text) {
+    const n = document.createElement(tag);
+    n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+}
+function show(data) {
+    $('unlock').hidden = true;
+    $('password').value = '';
+    $('notice').textContent = '';
+    $('album').hidden = false;
+    $('title').textContent = document.title = data.name;
+    $('artist').textContent = data.artist || '';
+    const count = data.tracks.length;
+    const formats = [...new Set(data.tracks.map(t => t.format))].join(' / ');
+    $('meta').textContent = [data.year, count + (count === 1 ? ' track' : ' tracks'), formats].filter(Boolean).join(' · ');
+    $('expiry').textContent = 'Expires ' + new Date(data.expires * 1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    if (data.cover) {
+        $('image').onload = () => { $('image').hidden = false; };
+        $('image').src = base + 'cover';
+    }
+    $('zip').hidden = !data.download;
+    if (data.download) $('zip').href = base + 'album.zip';
+    $('play').hidden = !data.stream;
+    let current = -1;
+    function start(i) {
+        current = i;
+        $('deck').hidden = false;
+        $('notice').textContent = '';
+        $('playing').textContent = data.tracks[i].name;
+        for (const [n,row] of [...document.querySelectorAll('#tracks .row')].entries()) row.classList.toggle('active', n === i);
+        player.src = base + 'play/' + i;
+        player.play().catch(err => {
+            if (err.name !== 'AbortError') $('notice').textContent = 'Playback unavailable. Check the link or try another browser.';
+        });
+    }
+    $('play').onclick = () => start(0);
+    player.onended = () => { if (current + 1 < count) start(current + 1); };
+    let disc = 0;
+    for (const [i,t] of data.tracks.entries()) {
+        const row = node('div','row');
+        const track = node(data.stream ? 'button' : 'div','track');
+        const label = node('span','',t.name);
+        if (t.artist && t.artist !== data.artist) label.append(node('small','',t.artist));
+        const multiple = data.tracks[count - 1].disc > 1;
+        if (multiple && t.disc !== disc) { disc = t.disc; $('tracks').append(node('h3','','Disc ' + disc)); }
+        track.append(node('span','num',t.number || i + 1), label);
+        if (data.stream) track.onclick = () => start(i);
+        row.append(track);
+        if (t.seconds != null) row.append(node('span','time',Math.floor(t.seconds / 60) + ':' + String(t.seconds % 60).padStart(2,'0')));
+        if (data.download) {
+            const link = node('a','','↓');
+            link.href = base + 'download/' + i; link.download = '';
+            link.title = 'Download ' + t.name; link.setAttribute('aria-label',link.title);
+            row.append(link);
+        }
+        $('tracks').append(row);
+    }
+}
+async function unlock(password) {
+    try {
+        const response = await fetch(base + 'open', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key, password})
+        });
+        if (response.status === 403) {
+            $('unlock').hidden = false;
+            $('notice').textContent = password ? 'Incorrect password. Try again.' : '';
+            $('password').focus();
+        } else if (response.status === 429) $('notice').textContent = 'Please wait a moment before trying again.';
+        else if (!response.ok) $('notice').textContent = 'This link is incomplete, expired or no longer available.';
+        else show(await response.json());
+    } catch { $('notice').textContent = 'Unable to open the album. Please reload the page.'; }
+}
+$('unlock').onsubmit = event => { event.preventDefault(); unlock($('password').value); };
+unlock('');
+</script>
+</html>

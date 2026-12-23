@@ -1,0 +1,25 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="200 0 600 975" role="img" aria-labelledby="title desc">
+  <title id="title">The NixOS Hand</title>
+  <desc id="desc">A two-tone NixOS snowflake fills the palm of an outlined Ahimsa hand.</desc>
+  <path fill="none" stroke="#CE99F8" stroke-width="20.25" stroke-linecap="round" stroke-linejoin="round"
+    d="M257 695L258 224
+      C277 174 316 189 346.5 209V111
+      C371 70 408 81 436 111V43
+      C463 4 499 5 528.3 43L528.8 129
+      C568 86 605 95 624.7 136V455
+      C629 281 720 313 751.6 328
+      C729 429 737 607 743.7 705
+      C730 846 654 948.3 506 948.3
+      C346 948.3 257 822 257 695Z
+      M346.5 209V484M436 111V453.5M528.8 129L530.2 447M624.7 455V482.7"/>
+  <g transform="translate(501 704)">
+    <g transform="scale(1.06)" fill="#BE38B0">
+      <path id="branch" fill-rule="evenodd" d="M-140-63 -120-98H-78L-100-137 -89-156H-69L-36-98H9L29-63Z"/>
+      <use xlink:href="#branch" transform="rotate(60)" fill="#CE99F8"/>
+      <use xlink:href="#branch" transform="rotate(120)"/>
+      <use xlink:href="#branch" transform="rotate(180)" fill="#CE99F8"/>
+      <use xlink:href="#branch" transform="rotate(240)"/>
+      <use xlink:href="#branch" transform="rotate(300)" fill="#CE99F8"/>
+    </g>
+  </g>
+</svg>
