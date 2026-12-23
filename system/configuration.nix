@@ -87,6 +87,8 @@
     theme = "sddm-astronaut-theme";
   };
 
+  # Provide the Secret Service for desktop apps and unlock it at login.
+  services.gnome.gnome-keyring.enable = true;
   security.pam.services.sddm.enableGnomeKeyring = true;
   security.pam.services.hyprlock = {};
 
@@ -151,17 +153,7 @@
 
   services.flatpak.enable = true;
 
-  services.syncplay = {
-    enable = true;
-    port = 8999;
-  };
-
-  programs.steam = {
-    enable = true;
-    remotePlay.openFirewall = true; # Open ports in the firewall for Steam Remote Play
-    dedicatedServer.openFirewall = true; # Open ports in the firewall for Source Dedicated Server
-    localNetworkGameTransfers.openFirewall = true; # Open ports in the firewall for Steam Local Network Game Transfers
-  };
+  programs.steam.enable = true;
 
   services.gvfs.enable = true;
 
@@ -215,28 +207,7 @@
 
   services.blueman.enable = true;
 
-  boot.kernelParams = [
-    "zswap.enabled=1" # enables zswap
-    "zswap.compressor=lz4" # compression algorithm
-    "zswap.max_pool_percent=20" # maximum percentage of RAM that zswap is allowed to use
-    "zswap.shrinker_enabled=1" # whether to shrink the pool proactively on high memory pressure
-  ];
-
-  # Automatic Garbage Collection
-  nix.gc = {
-    automatic = true;
-    dates = "daily";
-    options = "--delete-older-than 60d";
-  };
-
-  # Open ports in the firewall.
-  networking.firewall = {
-    enable = true;
-    allowedTCPPortRanges = [ { from = 1714; to = 1764; } ]; # KDE Connect
-    allowedUDPPortRanges = [ { from = 1714; to = 1764; } ]; # KDE Connect
-    allowedTCPPorts = [ config.services.syncplay.port ];
-    allowedUDPPorts = [ config.services.syncplay.port ];
-  };  
+  imports = [ ./services/trusted-wifi.nix ./services/storage.nix ];
 
   system.stateVersion = "24.11";
   

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +108,44 @@ class PublicPlaybackTest(unittest.TestCase):
         self.assertEqual(result["lastPlayedSong"]["title"], "Earlier song")
         for private in [OWNER, VIEWER, "Private", "/secret"]:
             self.assertNotIn(private, json.dumps(result))
+
+    def test_partial_watch_survives_pause_resume_and_stop(self):
+        newest = {"Name": "Third Stage Finish Line", "Type": "Episode", "SeriesName": "JoJo",
+                  "UserData": {"Played": False, "LastPlayedDate": NOW.isoformat(), "PlaybackPositionTicks": 1000}}
+        older = {"Name": "Brother's Keeper", "Type": "Episode", "SeriesName": "Supernatural",
+                 "UserData": {"Played": True, "LastPlayedDate": FIRST.isoformat()}}
+        movie = {"Name": "Earlier movie", "Type": "Movie", "UserData": {"LastPlayedDate": FIRST.isoformat()}}
+        sessions = []
+
+        def call(path):
+            if path == "/Sessions":
+                return sessions
+            query = parse_qs(urlsplit(path).query)
+            self.assertEqual(query["UserId"], [OWNER])
+            self.assertEqual((query["SortBy"], query["SortOrder"]), (["DatePlayed"], ["Descending"]))
+            if query["IncludeItemTypes"] == ["Episode"]:
+                return {"Items": [older if query.get("Filters") == ["IsPlayed"] else newest]}
+            if query["IncludeItemTypes"] == ["Movie"]:
+                return {"Items": [movie]}
+            return {"Items": [{"Name": "Never played", "Type": "Audio", "UserData": {}}]}
+
+        api = Mock()
+        api.call.side_effect = call
+        for state in ("playing", "paused", "playing", "stopped"):
+            with self.subTest(state=state):
+                sessions = [] if state == "stopped" else [
+                    {"UserId": OWNER, "NowPlayingItem": newest, "LastActivityDate": NOW.isoformat(),
+                     "PlayState": {"IsPaused": state == "paused"}}]
+                result = feed.recent(api, OWNER, NOW)
+                if state == "stopped":
+                    self.assertIsNone(result["nowPlaying"])
+                else:
+                    self.assertEqual((result["nowPlaying"]["show"], result["nowPlaying"]["state"]), ("JoJo", state))
+                episode = result["lastPlayedEpisode"]
+                self.assertEqual((episode["show"], episode["playedAt"]), ("JoJo", feed.stamp(NOW)))
+                self.assertTrue(episode["inProgress"])
+                self.assertFalse(result["lastPlayedMovie"]["inProgress"])
+                self.assertIsNone(result["lastPlayedSong"])
 
     def test_art_for_all_recent_media_and_missing_poster(self):
         ids = {"Audio": TRACK, "Movie": MOVIE, "Episode": EPISODE}

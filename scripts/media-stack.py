@@ -22,6 +22,18 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 GIB = 1024**3
+EXECUTABLE_EXCLUSIONS = ('*.exe', '*.msi', '*.scr', '*.com', '*.bat', '*.cmd', '*.ps1', '*.vbs', '*.lnk')
+
+
+def exclude_executables(api):
+    prefs = api.call('/app/preferences')
+    patterns = prefs['excluded_file_names'].splitlines()
+    existing = {pattern.casefold() for pattern in patterns}
+    missing = [pattern for pattern in EXECUTABLE_EXCLUSIONS if pattern not in existing]
+    if missing or not prefs['excluded_file_names_enabled']:
+        api.call('/app/setPreferences', {'json': json.dumps({
+            'excluded_file_names_enabled': True, 'excluded_file_names': '\n'.join(patterns + missing),
+        })}, form=True)
 
 
 def release_description_url(release):
@@ -281,9 +293,10 @@ def put_named(api, endpoint, desired, include_id=True):
     return api.call(endpoint, desired)
 
 
-def indexers(api, selected, automatic_search=False):
+def indexers(api, selected, automatic_search=False, comet=None):
     """Reconcile only our named sources; external availability must not block boot."""
     prefix = 'Media stack indexer: '
+    comet_enabled = bool(comet and comet['enable'])
     existing = api.call('/indexer')
     if not selected and not any(x['name'].startswith(prefix) for x in existing):
         return
@@ -317,9 +330,32 @@ def indexers(api, selected, automatic_search=False):
             desired['enable'] = True
         api.call(f'/indexer/{desired["id"]}?forceSave=true', desired, 'PUT')
     for current in existing:
+        if comet_enabled and current['name'] == prefix+'comet':
+            continue
         if current['name'].startswith(prefix) and current['name'][len(prefix):] not in selected:
             current.update(enable=False, appProfileId=profile['id'])
             api.call(f'/indexer/{current["id"]}?forceSave=true', current, 'PUT')
+
+
+def comet_indexer(cfg):
+    comet = cfg['comet']
+    key = json.loads((Path(cfg['stateDir'])/'credentials.json').read_text())['prowlarr']['apiKey']
+    api = API(cfg['ports']['prowlarr'], '/api/v1', {'X-Api-Key': key})
+    base = API(comet['port'])
+    caps = ET.fromstring(base.call('/torznab/api?t=caps'))
+    if not {'2000','5000'} <= {c.get('id') for c in caps.findall('./categories/category')}:
+        raise RuntimeError('Waiting for Comet movie and TV capabilities.')
+    profile = put_named(api, '/appprofile', {'name': 'Comet interactive', 'enableRss': False,
+                        'enableAutomaticSearch': False, 'enableInteractiveSearch': True, 'minimumSeeders': 0})
+    name = 'Media stack indexer: comet'
+    current = next((x for x in api.call('/indexer') if x['name'] == name), None)
+    schema = current or next(x for x in api.call('/indexer/schema') if x['implementation'] == 'Torznab')
+    desired = fields(schema, {'baseUrl':base.base+'/torznab', 'apiPath':'/api'})
+    desired.update(name=name, enable=True, appProfileId=profile['id'])
+    if current is None:
+        desired = api.call('/indexer', dict(desired,enable=False))
+        desired['enable'] = True
+    api.call(f'/indexer/{desired["id"]}?forceSave=true', desired, 'PUT')
 
 
 def indexer_proxy(cfg, api):
@@ -361,7 +397,7 @@ def sync_indexers(cfg, credentials):
     if 'prowlarr' not in cfg['enabled']:
         return
     prowlarr = API(cfg['ports']['prowlarr'], '/api/v1', {'X-Api-Key': credentials['prowlarr']['apiKey']})
-    sources = [x for x in prowlarr.call('/indexer') if x['name'].startswith('Media stack indexer: ')]
+    sources = [x for x in prowlarr.call('/indexer') if x['name'].startswith('Media stack indexer: ') and x['name'] != 'Media stack indexer: comet']
     if not sources:
         return
     targets = [(n, API(cfg['ports'][n], '/api/v1' if n == 'lidarr' else '/api/v3', {'X-Api-Key': credentials[n]['apiKey']}))
@@ -382,7 +418,7 @@ def sync_indexers(cfg, credentials):
                         if enabled:
                             missing.append(f'{name}: {source["name"]}')
                         continue
-                    automatic = enabled and cfg.get('automaticSearch', False)
+                    automatic = enabled and cfg.get('automaticSearch', False) and source['name'] != 'Media stack indexer: comet'
                     if (row['enableRss'] != automatic or row['enableAutomaticSearch'] != automatic
                             or row['enableInteractiveSearch'] != enabled):
                         flags = {k: row[k] for k in ('enableRss', 'enableAutomaticSearch', 'enableInteractiveSearch')}
@@ -424,7 +460,7 @@ def arrange(cfg, credentials, name):
                 'prowlarrUrl': api.base, 'apiKey': credentials[target]['apiKey']})
             desired.update(name=f'Media stack {target}', syncLevel='fullSync')
             put_named(api, '/applications', desired)
-        indexers(api, cfg.get('indexers', []), cfg.get('automaticSearch', False))
+        indexers(api, cfg.get('indexers', []), cfg.get('automaticSearch', False), cfg.get('comet'))
         indexer_proxy(cfg, api)
         if cfg.get('manualReleaseSelection'):
             for profile in api.call('/appprofile'):
@@ -437,6 +473,12 @@ def arrange(cfg, credentials, name):
         api.call('/rootfolder', {'path': library})
     management = subtitle_import_settings(api.call('/config/mediamanagement'))
     management.update(copyUsingHardlinks=True, minimumFreeSpaceWhenImporting=1024, setPermissionsLinux=False)
+    if name == 'radarr':
+        # Radarr budgets a full second copy even when it can hardlink the movie.
+        management['skipFreeSpaceCheckWhenImporting'] = (
+            cfg['budgetGiB'] is None and cfg['minFreeGiB'] == 0
+            and Path(library).stat().st_dev == (Path(cfg['root'])/'downloads').stat().st_dev
+        )
     api.call('/config/mediamanagement', management, 'PUT')
     downloads = api.call('/config/downloadclient')
     downloads['enableCompletedDownloadHandling'] = True
@@ -827,6 +869,7 @@ def setup(cfg):
         api = API(cfg['ports']['qbittorrent'], '/api/v2')
         api.wait('/auth/login', data={'username': 'admin', 'password': credentials['qbittorrent']['password']}, form=True)
         api.call('/app/version')  # Verify the session; 5.3 no longer returns "Ok.".
+        exclude_executables(api)
         categories = api.call('/torrents/categories')
         for category in ['movies', 'tv'] + (['music'] if 'lidarr' in cfg['enabled'] else []):
             endpoint = '/torrents/editCategory' if category in categories else '/torrents/createCategory'
@@ -903,7 +946,7 @@ def backup(cfg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', default='/etc/media-stack.json')
-    parser.add_argument('command', choices=['prepare', 'seed', 'setup', 'credentials', 'status', 'check-space', 'guard', 'resume', 'backup'])
+    parser.add_argument('command', choices=['prepare', 'seed', 'setup', 'credentials', 'status', 'check-space', 'guard', 'resume', 'backup', 'comet-indexer'])
     parser.add_argument('service', nargs='?')
     args = parser.parse_args()
     cfg = json.loads(Path(args.config).read_text())
@@ -913,6 +956,8 @@ def main():
         prepare(cfg)
     elif args.command == 'seed':
         seed(cfg, args.service)
+    elif args.command == 'comet-indexer':
+        comet_indexer(cfg)
     elif args.command == 'setup':
         setup(cfg)
     elif args.command == 'backup':

@@ -6,11 +6,11 @@ Scope {
     id: control
     property var status: null
     readonly property var profiles: status?.profiles ?? []
+    readonly property string activeNames: profiles.filter(p => p.state === "activated").map(p => p.name).join(", ")
     readonly property string summary: {
         if (!status) return "Loading…"
         if (!status.available) return "NetworkManager unavailable"
-        const active = profiles.filter(p => p.state === "activated")
-        if (active.length) return active.map(p => p.name).join(", ")
+        if (activeNames) return activeNames
         if (profiles.some(p => p.state === "activating")) return "Connecting…"
         return profiles.length ? "Disconnected" : "No saved VPNs"
     }

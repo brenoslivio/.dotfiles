@@ -167,13 +167,16 @@ def recent(api, user, now):
         playing["state"] = "paused" if (s.get("PlayState") or {}).get("IsPaused") else "playing"
     last = {}
     for typ, key in [("Audio", "lastPlayedSong"), ("Movie", "lastPlayedMovie"), ("Episode", "lastPlayedEpisode")]:
-        query = urlencode(dict(UserId=user, IncludeItemTypes=typ, Recursive="true", Filters="IsPlayed",
+        query = urlencode(dict(UserId=user, IncludeItemTypes=typ, Recursive="true",
                                SortBy="DatePlayed", SortOrder="Descending", Limit=1, EnableUserData="true"))
         items = api.call("/Items?" + query)["Items"]
         entry = None
         if items and items[0]["Type"] == typ and items[0].get("UserData", {}).get("LastPlayedDate"):
             entry = public_item(api, items[0])
-            entry["playedAt"] = stamp(timestamp(items[0]["UserData"]["LastPlayedDate"]))
+            user_data = items[0]["UserData"]
+            entry["playedAt"] = stamp(timestamp(user_data["LastPlayedDate"]))
+            if typ in ("Movie", "Episode"):
+                entry["inProgress"] = (user_data.get("PlaybackPositionTicks") or 0) > 0
         last[key] = entry
     return {"schemaVersion": 1, "updatedAt": stamp(now), "validUntil": stamp(now + timedelta(seconds=90)),
             "nowPlaying": playing, **last}

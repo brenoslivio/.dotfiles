@@ -312,11 +312,15 @@ def main():
         raise UpdateError(f"Run as {USER}.")
     directory = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "dotfiles"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (directory / "update.lock").open("w") as lock:
+    import maintenance
+    with (directory / "update.lock").open("w") as lock, maintenance.maintenance_lock():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise UpdateError("Another updater operation is running.") from exc
+        if args.command in ("up", "up-vps", "home"):
+            from storage import preflight
+            preflight()
         if args.command.endswith("-vps"):
             # Share exception types when this file is launched as a CLI script.
             sys.modules["update"] = sys.modules[__name__]
@@ -324,7 +328,13 @@ def main():
             repo = Path(os.environ.get("DOTFILES_REPO", str(Path.home() / ".dotfiles"))).resolve()
             vps_update.dispatch(args.command, repo, directory / "ahimsa-vps")
         elif args.command == "status":
-            print(json.dumps({**read_state(directory), **system_status()}, indent=2))
+            verification = maintenance.verification()
+            if "seconds" in verification:
+                hours, seconds = divmod(verification["seconds"], 3600)
+                verification = {"candidate": verification["candidate"],
+                                "progress": f"{hours}h {seconds // 60:02d}m / 24h"}
+            print(json.dumps({**read_state(directory), **system_status(),
+                              "verification": verification}, indent=2))
         elif args.command == "mark-good":
             preserve_good()
         elif args.command == "rollback":

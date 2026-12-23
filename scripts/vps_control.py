@@ -180,7 +180,7 @@ class Controller:
     def begin(self, token, choice):
         state = self.transaction(token)
         if state['phase'] != 'prepared' or not state.get('backup_ack'):
-            raise RuntimeError('Prepare and download a verified backup before activation.')
+            raise RuntimeError('Verify the VPS backup before activation.')
         status = self.status()
         for name in ('active', 'boot_default'):
             if not status[name] or not Path(status[name], 'bin/switch-to-configuration').is_file():
@@ -237,7 +237,7 @@ class Controller:
         if state['phase'] != 'awaiting_confirmation' or time.time() >= state['deadline']:
             raise RuntimeError('No unexpired deployment is awaiting confirmation.')
         if link('/run/current-system') != state['path'] or not state.get('backup_ack'):
-            raise RuntimeError('Candidate must be active and its backup copied off the VPS.')
+            raise RuntimeError('Candidate must be active and its backup verified.')
         self.health()
         state['phase'] = 'committing'
         self.save(state)

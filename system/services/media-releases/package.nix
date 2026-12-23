@@ -13,6 +13,9 @@ pkgs.stdenvNoCC.mkDerivation {
       <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <Reference Include="${pkgs.jellyfin}/lib/jellyfin/MediaBrowser.*.dll"><Private>false</Private></Reference>
+        <Reference Include="${pkgs.jellyfin}/lib/jellyfin/Jellyfin.Data.dll"><Private>false</Private></Reference>
+        <EmbeddedResource Include="album-share.js" LogicalName="MediaReleases.album-share.js" />
+        <EmbeddedResource Include="album.html" LogicalName="MediaReleases.album.html" />
         <EmbeddedResource Include="picker.js" LogicalName="MediaReleases.picker.js" />
         <EmbeddedResource Include="personal.js" LogicalName="MediaReleases.personal.js" />
         <EmbeddedResource Include="music.js" LogicalName="MediaReleases.music.js" />

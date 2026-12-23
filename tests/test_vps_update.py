@@ -92,7 +92,7 @@ class RecoveryTests(unittest.TestCase):
             self.c.stage(NEW, SHA)
         self.commands.assert_not_called()
 
-    def test_begin_requires_offsite_backup_acknowledgement(self):
+    def test_begin_requires_verified_backup(self):
         with self.assertRaises(RuntimeError):
             self.c.begin(TOKEN, 'switch')
         self.commands.assert_not_called()
@@ -237,6 +237,15 @@ class RecoveryTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
+    def test_wrong_uplink_rejected_before_copy(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(client.subprocess, 'run') as run:
+            uplink = Path(temp) / 'etc/systemd/network/10-uplink.network'
+            uplink.parent.mkdir(parents=True)
+            uplink.write_text('[Network]\nDHCP=ipv4\n')
+            with self.assertRaisesRegex(u.UpdateError, 'network configuration'):
+                client.prepare_deployment(temp, SHA, {}, Path(temp))
+            run.assert_not_called()
+
     def test_later_prepares_without_backup_or_activation(self):
         actions = []
         def remote(action, *args, **kwargs):
@@ -252,12 +261,16 @@ class ClientTests(unittest.TestCase):
                 patch.object(u, 'build_candidate', return_value=NEW), patch.object(u, 'activation_choice', return_value='later'), \
                 patch.object(client, 'ssh_session', return_value=nullcontext()), \
                 patch.object(client.subprocess, 'run') as run, patch.object(client, 'remote', side_effect=remote):
-            client.update(Path(temp), Path(temp))
+            uplink = Path(temp) / 'etc/systemd/network/10-uplink.network'
+            uplink.parent.mkdir(parents=True)
+            uplink.write_text('[Network]\nAddress=62.83.194.53/22\n')
+            with patch.object(client, 'Path', return_value=Path(temp)):
+                client.update(Path(temp), Path(temp))
             self.assertEqual(actions, ['status', 'preview', 'stage'])
             self.assertEqual(u.read_state(Path(temp))['pending_system']['token'], TOKEN)
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0],
-                             ['nix', 'copy', '--no-check-sigs', '--to', 'ssh-ng://root@95.217.8.248', NEW])
+                             ['nix', 'copy', '--no-check-sigs', '--to', 'ssh-ng://root@62.83.194.53', NEW])
             self.assertIn('StrictHostKeyChecking=yes', run.call_args.kwargs['env']['NIX_SSHOPTS'])
 
     def test_unverified_revision_never_contacts_vps(self):
@@ -276,7 +289,7 @@ class ClientTests(unittest.TestCase):
         self.assertIn('StrictHostKeyChecking=yes', args)
         self.assertIn('ControlPath=none', args)
         self.assertIn('BatchMode=yes', args)
-        self.assertIn('root@95.217.8.248', args)
+        self.assertIn('root@62.83.194.53', args)
 
     def test_public_health_rejects_wrong_server(self):
         health = {'server_id': 'expected', 'url': 'https://media.breno.science'}

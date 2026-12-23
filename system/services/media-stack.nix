@@ -4,6 +4,7 @@ let
   cfg = config.services.media-stack;
   names = [ "jellyfin" "seerr" "radarr" "sonarr" "prowlarr" "qbittorrent" "bazarr" "lidarr" ];
   enabled = builtins.filter (name: cfg.components.${name}) names;
+  guardDownloads = cfg.components.qbittorrent && (cfg.budgetGiB != null || cfg.minFreeGiB > 0);
   lyricsEnabled = cfg.components.lidarr && cfg.musicLyrics;
   settings = pkgs.writeText "media-stack.json" (builtins.toJSON {
     inherit (cfg) root ports budgetGiB minFreeGiB downloadKiB uploadKiB viewers indexers automaticSearch libraryScanMinutes jellyfinEnhanced subtitleLanguages manualReleaseSelection releasePort jellyfinLanInterfaces jellyfinDomain personalHome recommendationCount recommendationSeedLimit recommendationRefreshHours;
@@ -12,7 +13,7 @@ let
     inherit (cfg) jellyfinAdmin;
     inherit (cfg) autoApproveViewers;
     inherit (cfg) maxSizeMBPerMinute allowAllQualities playbackPolish;
-    inherit (cfg) flaresolverr;
+    inherit (cfg) flaresolverr comet earlyPlayback earlyPlaybackPilot playbackView;
     inherit (cfg) musicLyrics;
     vpnInterface = if cfg.vpn.enable then "proton0" else "";
     stateDir = "/var/lib/media-stack";
@@ -20,6 +21,7 @@ let
   releasePlugin = import ./media-releases/package.nix { inherit pkgs; };
   uiRevision = builtins.substring 0 16 (builtins.hashString "sha256"
     (builtins.readFile ./media-releases/picker.js + builtins.readFile ./media-releases/personal.js + builtins.readFile ./media-releases/music.js
+      + builtins.readFile ./media-releases/album-share.js
       + builtins.readFile ./media-releases/Plugin.cs));
   mediaWeb = pkgs.runCommand "jellyfin-media-web-${uiRevision}" {} ''
     mkdir -p "$out/share"
@@ -48,6 +50,8 @@ let
     cp ${../../scripts/media-personal.py} "$out/media-personal.py"
     cp ${../../scripts/media-next-up.py} "$out/media-next-up.py"
     cp ${../../scripts/media-removal.py} "$out/media-removal.py"
+    cp ${../../scripts/media_early.py} "$out/media_early.py"
+    cp ${../../scripts/media_view.py} "$out/media_view.py"
     cp ${../../scripts/media-activity.py} "$out/media-activity.py"
     cp ${../../scripts/media-music.py} "$out/media-music.py"
   '';
@@ -140,6 +144,17 @@ in {
       };
     };
     automaticSearch = mkEnableOption "automatic searches and RSS monitoring for requested/monitored media";
+    comet = {
+      enable = mkEnableOption "private interactive Torrentio searches through Comet";
+      port = mkOption { type = types.port; default = 8760; };
+    };
+    playbackView = mkOption {
+      type = types.bool;
+      default = cfg.earlyPlayback || cfg.earlyPlaybackPilot;
+      description = "Keep published Jellyfin paths across import, including when new early playback is disabled.";
+    };
+    earlyPlaybackPilot = mkEnableOption "early playback only for selections a Jellyfin administrator explicitly starts";
+    earlyPlayback = mkEnableOption "play approved transfers while downloading";
     manualReleaseSelection = mkEnableOption "explicit release selection and approval before every download";
     releasePort = mkOption { type = types.port; default = 6768; description = "Loopback-only release broker."; };
     jellyfinEnhanced = mkEnableOption "Seerr discovery and requests in Jellyfin's web interface";
@@ -176,7 +191,11 @@ in {
       description = "Radarr/Sonarr maximum release size in MB per minute of runtime, for every quality. Null removes the size cap. Reconciled on every setup.";
     };
     allowAllQualities = mkEnableOption "all Radarr/Sonarr qualities, including existing request profiles";
-    minFreeGiB = mkOption { type = types.ints.unsigned; default = 15; };
+    minFreeGiB = mkOption {
+      type = types.ints.unsigned;
+      default = 15;
+      description = "Free space to reserve in GiB. Set to zero with a null budgetGiB to disable the download guard.";
+    };
     downloadKiB = mkOption { type = types.ints.positive; default = 5120; };
     uploadKiB = mkOption { type = types.ints.positive; default = 512; };
     memoryHigh = mkOption { type = types.str; default = "3G"; };
@@ -218,11 +237,40 @@ in {
         message = "FlareSolverr requires Prowlarr and a distinct local port."; }
       { assertion = !cfg.jellyfinEnhanced || (cfg.components.jellyfin && cfg.components.seerr);
         message = "Jellyfin Enhanced requires Jellyfin and Seerr."; }
+      { assertion = !(cfg.earlyPlayback || cfg.earlyPlaybackPilot) || (cfg.manualReleaseSelection && cfg.playbackView);
+        message = "Early playback needs the manual release broker and the private Jellyfin library view."; }
+      { assertion = !cfg.comet.enable || (cfg.components.prowlarr && !(builtins.elem cfg.comet.port ([ cfg.releasePort ] ++ map (n: cfg.ports.${n}) enabled)));
+        message = "Comet needs Prowlarr and its own private port."; }
       { assertion = !cfg.manualReleaseSelection || (cfg.jellyfinEnhanced && !cfg.automaticSearch && cfg.components.radarr && cfg.components.sonarr && cfg.components.qbittorrent && !(builtins.elem cfg.releasePort (map (n: cfg.ports.${n}) enabled)));
         message = "Manual selection needs Jellyfin Enhanced, Radarr, Sonarr and qBittorrent, automaticSearch disabled, and a distinct broker port."; }
       { assertion = cfg.subtitleLanguages != [] && lib.unique cfg.subtitleLanguages == cfg.subtitleLanguages;
         message = "Subtitle languages must be nonempty and unique."; }
     ];
+    virtualisation.oci-containers.containers = mkIf cfg.comet.enable {
+      media-comet-db = {
+        image = "docker.io/library/postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58";
+        # Both processes share this private network namespace. Only HTTP is published.
+        ports = [ "127.0.0.1:${toString cfg.comet.port}:8000" ];
+        environment = { POSTGRES_USER = "comet"; POSTGRES_HOST_AUTH_METHOD = "trust"; };
+        cmd = [ "postgres" "-c" "listen_addresses=127.0.0.1" ];
+        volumes = [ "media-comet-postgres:/var/lib/postgresql" ];
+      };
+      media-comet = {
+        image = "ghcr.io/g0ldyy/comet@sha256:3dcb2b1802bcc45ea9c1f1206088985baa88a8321ab3cb3408976356bfa8bbb3";
+        dependsOn = [ "media-comet-db" ];
+        extraOptions = [ "--network=container:media-comet-db" "--cap-drop=ALL" "--security-opt=no-new-privileges" "--read-only" "--tmpfs=/tmp" ];
+        volumes = [ "media-comet-data:/app/data" ];
+        environment = {
+          DATABASE_TYPE = "postgresql";
+          DATABASE_URL = "comet@127.0.0.1:5432/comet";
+          SCRAPE_TORRENTIO = "live";
+          SCRAPE_PROWLARR = "false";
+          BACKGROUND_SCRAPER_ENABLED = "false";
+          ANIME_MAPPING_ENABLED = "false";
+          COMETNET_ENABLED = "false";
+        };
+      };
+    };
     environment.systemPackages = [ helper ];
     environment.etc."media-stack.json".source = settings;
     users.groups.media = {};
@@ -322,9 +370,14 @@ in {
     };
     systemd.services = lib.mkMerge [
       { caddy = mkIf (cfg.jellyfinDomain != null) {
-          # Do not publish an unfinished Jellyfin setup wizard on first boot.
-          requires = [ "media-stack-setup.service" ];
-          after = [ "media-stack-setup.service" ];
+          # Setup provisions Jellyfin on first boot. A stopped downloader must
+          # not take an already configured Jellyfin site offline.
+          wants = [ "media-stack-setup.service" "jellyfin.service" ];
+          after = [ "media-stack-setup.service" "jellyfin.service" ];
+          preStart = ''
+            ${pkgs.curl}/bin/curl -fsS --max-time 10 http://127.0.0.1:${toString cfg.ports.jellyfin}/System/Info/Public \
+              | ${pkgs.jq}/bin/jq -e '.StartupWizardCompleted == true' >/dev/null
+          '';
         };
       }
       (lib.genAttrs enabled (name: {
@@ -350,12 +403,37 @@ in {
           };
           restartTriggers = [ settings ];
         };
+        media-playback-view = mkIf cfg.playbackView {
+          description = "Verified read-only movie and series view for Jellyfin";
+          before = [ "jellyfin.service" ];
+          after = [ "systemd-tmpfiles-setup.service" ];
+          unitConfig.RequiresMountsFor = [ cfg.root ];
+          serviceConfig = {
+            ExecStartPre = pkgs.writeShellScript "prepare-media-view" ''
+              install -d -m 0750 -o root -g media /run/media-early /run/media-early/view
+              install -d -m 0700 /run/media-early/viewers
+            '';
+            ExecStart = "${pkgs.python3.withPackages (p: [ p.mfusepy ])}/bin/python3 ${releaseScripts}/media_view.py /run/media-early/view";
+            ExecStartPost = pkgs.writeShellScript "wait-media-view" ''
+              for attempt in $(seq 1 100); do
+                ${pkgs.util-linux}/bin/mountpoint -q /run/media-early/view && exit 0
+                sleep .1
+              done
+              exit 1
+            '';
+            ExecStopPost = "-${pkgs.util-linux}/bin/umount -l /run/media-early/view";
+            Restart = "on-failure";
+          };
+        };
         jellyfin = mkIf cfg.components.jellyfin {
+          requires = lib.optional cfg.playbackView "media-playback-view.service";
+          after = lib.optional cfg.playbackView "media-playback-view.service";
           # Intro Skipper invokes ffmpeg/ffprobe directly, unlike Jellyfin's --ffmpeg option.
           path = lib.optionals cfg.playbackPolish [ pkgs.jellyfin-ffmpeg ];
           environment.MEDIA_RELEASE_PORT = toString cfg.releasePort;
           environment.MEDIA_PERSONAL_HOME = if cfg.personalHome then "1" else "0";
           environment.MEDIA_MUSIC = if cfg.components.lidarr then "1" else "0";
+          environment.MEDIA_MUSIC_ROOT = mkIf cfg.components.lidarr "${cfg.root}/library/music";
           environment.MEDIA_UI_REVISION = uiRevision;
           preStart = lib.mkBefore (''
             ${helper}/bin/media-stack seed jellyfin
@@ -381,6 +459,7 @@ in {
             rm -f /var/lib/jellyfin/plugins/MediaReleases/MediaReleases.dll
           ''));
           serviceConfig = {
+            BindReadOnlyPaths = lib.optionals cfg.playbackView (map (n: "/run/media-early/view/${n}:${cfg.root}/library/${n}") [ "movies" "tv" ]);
             ReadOnlyPaths = [ "${cfg.root}/library" ];
             ReadWritePaths = lib.optional lyricsEnabled "${cfg.root}/library/music";
             InaccessiblePaths = [ "${cfg.root}/downloads" ];
@@ -425,12 +504,24 @@ in {
             RestartSec = 60;
           };
         };
-        media-stack-guard = mkIf cfg.components.qbittorrent {
+        media-stack-guard = mkIf guardDownloads {
           description = "Stop downloads when media budget or disk reserve is exhausted";
           after = [ "media-stack-prepare.service" ];
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${helper}/bin/media-stack guard";
+          };
+        };
+        media-comet-indexer = mkIf cfg.comet.enable {
+          description = "Register Comet for interactive Prowlarr searches";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "media-stack-setup.service" "${config.virtualisation.oci-containers.backend}-media-comet.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            Restart = "on-failure";
+            RestartSec = 30;
+            ExecStart = "${helper}/bin/media-stack comet-indexer";
           };
         };
         media-stack-setup = {
@@ -447,6 +538,8 @@ in {
           };
         };
         media-releases = mkIf cfg.manualReleaseSelection {
+          environment.MEDIA_RELEASE_CONFIG = toString settings;
+          path = lib.optional cfg.playbackView pkgs.jellyfin-ffmpeg;
           description = "Explicit media release selection and approval broker";
           wantedBy = [ "multi-user.target" ];
           requires = [ "media-stack-setup.service" ];
@@ -466,7 +559,7 @@ in {
         };
       }
     ];
-    systemd.timers.media-stack-guard = mkIf cfg.components.qbittorrent {
+    systemd.timers.media-stack-guard = mkIf guardDownloads {
       wantedBy = [ "timers.target" ];
       timerConfig = { OnBootSec = "1m"; OnUnitActiveSec = "30s"; AccuracySec = "5s"; };
     };
