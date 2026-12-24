@@ -64,6 +64,11 @@ vps.pkgs.testers.runNixOSTest {
         cloud = "curl -sS --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt --resolve cloud.breno.science:443:127.0.0.1 https://cloud.breno.science"
         machine.wait_until_succeeds(cloud + "/status.php -f | jq -e '.installed and (.maintenance == false) and (.needsDbUpgrade == false)'")
         machine.succeed("OC_PASS=vm-only-password nextcloud-occ user:add --password-from-env --group=admin breno")
+        machine.succeed("nextcloud-occ app:list --output=json | jq -e '.enabled.end_to_end_encryption'")
+        capabilities = json.loads(machine.succeed(
+            cloud + "/ocs/v2.php/cloud/capabilities?format=json -fu breno:vm-only-password -H 'OCS-APIRequest: true'"
+        ))["ocs"]["data"]["capabilities"]["end-to-end-encryption"]
+        assert capabilities["enabled"] and not capabilities["keys-exist"]
         dav = cloud + "/remote.php/dav/files/breno/"
         assert machine.succeed(dav + " -o /dev/null -w '%{http_code}' -X PROPFIND").strip() == "401"
         file_url = dav + "test.txt -fu breno:vm-only-password"
