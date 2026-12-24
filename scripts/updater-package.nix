@@ -16,7 +16,7 @@ pkgs.stdenvNoCC.mkDerivation {
     substituteInPlace "$out/libexec/update.py" \
       --replace-fail '#!/usr/bin/env python3' '#!${pkgs.python3}/bin/python3'
     makeWrapper "$out/libexec/update.py" "$out/bin/dotfiles-update" \
-      --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.git pkgs.gh pkgs.nix pkgs.systemd pkgs.nixos-rebuild pkgs.openssh ]}
+      --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.git pkgs.gh pkgs.nix pkgs.systemd pkgs.nixos-rebuild pkgs.openssh pkgs.libnotify ]}
     makeWrapper "${pkgs.python3}/bin/python3" "$out/bin/dotfiles-clean" \
       --add-flags "$out/libexec/storage.py" \
       --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix pkgs.systemd pkgs.libnotify ]}
