@@ -48,6 +48,11 @@ in
 
   home.stateVersion = "24.11";
 
+  services.nextcloud-client = {
+    enable = true;
+    startInBackground = true;
+  };
+
   xdg.mimeApps = {
     enable = true;
     defaultApplications = desktopDefaults;
@@ -117,6 +122,7 @@ in
     telegram-desktop
     stremio-linux-shell
     dropbox
+    config.services.nextcloud-client.package
     obs-studio
     gimp
     popsicle
