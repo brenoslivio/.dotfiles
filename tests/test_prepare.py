@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import panel_updates
 import storage
 import update
 
@@ -26,6 +27,7 @@ class PreparationTests(unittest.TestCase):
         self.manifest = dict(system_path=self.path, ci_url="ci", run_id="10", run_attempt="1")
         self.hint = dict(path=self.path, verified=[SHA, 10, 1])
         update.atomic_json(self.directory / "indicator.json", {"system": self.hint})
+        self.enterContext(patch.object(panel_updates, "STATE", self.directory))
         self.enterContext(patch.object(update, "clean_checkout"))
         self.enterContext(patch.object(update, "system_status", return_value=dict(active="old", boot_default="old")))
         self.network = self.enterContext(patch.object(update, "unmetered", return_value=True))
@@ -51,6 +53,7 @@ class PreparationTests(unittest.TestCase):
     def test_prepare_once_reuse_and_notify(self):
         update.prepare(self.directory, automatic=True)
         self.assertEqual(self.state()["pending_system"]["path"], self.path)
+        self.assertIn("prepared", panel_updates.system_view(self.hint)["text"])
         self.assertTrue(self.pending.exists())
         self.assertFalse(self.staging.is_symlink())
         update.prepare(self.directory, automatic=True)
@@ -85,6 +88,7 @@ class PreparationTests(unittest.TestCase):
             self.free.return_value = free
             update.prepare(self.directory, automatic=True)
             self.assertEqual(self.state()["preparation"]["phase"], "deferred")
+            self.assertIn("deferred", panel_updates.system_view(self.hint)["text"])
         self.ci.assert_not_called()
         self.command.assert_not_called()
         self.notify.assert_not_called()
@@ -111,6 +115,7 @@ class PreparationTests(unittest.TestCase):
         self.command.side_effect = subprocess.CalledProcessError(1, "nix build", stderr="signature rejected")
         with self.assertRaises(subprocess.CalledProcessError):
             update.prepare(self.directory, automatic=True)
+        self.assertIn("failed", panel_updates.system_view(self.hint)["text"])
         update.prepare(self.directory, automatic=True)
         self.command.assert_called_once()
         with patch.object(update, "git", return_value=SHA), patch.object(update, "run"), \
