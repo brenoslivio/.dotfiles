@@ -66,6 +66,21 @@ jobs:
         env:
           NIX_CACHE_NETRC: ${{ secrets.NIX_CACHE_NETRC }}
         run: bash scripts/use-cache.sh
+      - name: Allow the Secure Boot image builder to map its user ID
+        shell: bash
+        run: |
+          # Nixpkgs runs systemd-repart under unshare. Keep Ubuntu's restriction
+          # enabled and grant user namespaces only to the pinned executable.
+          util_linux=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . nixpkgs#util-linux.bin)
+          if [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          profile nix-repart-unshare $util_linux/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+          "$util_linux/bin/unshare" --map-root-user true
       - name: Build desktop and Home Manager, check generated files, notifications and VMs
         env:
           DOTFILES_FLAKE: git+file://${{ github.workspace }}?rev=${{ github.sha }}
