@@ -3,6 +3,7 @@
   imports = [ ./hardware.nix ./audio.nix ./secure-boot.nix ];
 
   networking.hostName = "ahimsa";
+  services.fwupd.enable = true;
   time.timeZone = lib.mkForce null;
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
