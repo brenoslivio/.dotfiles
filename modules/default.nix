@@ -36,6 +36,7 @@ in
     ./hypr/hypr.nix
     ./kdeconnect/kdeconnect.nix
     ./nemo/nemo.nix
+    ./nextcloud.nix
     ./rofi/rofi.nix
     ./shell/shell.nix
     ./quickshell/battery.nix
@@ -47,11 +48,6 @@ in
   home.homeDirectory = "/home/${primaryUser}";
 
   home.stateVersion = "24.11";
-
-  services.nextcloud-client = {
-    enable = true;
-    startInBackground = true;
-  };
 
   xdg.mimeApps = {
     enable = true;
@@ -122,7 +118,6 @@ in
     telegram-desktop
     stremio-linux-shell
     dropbox
-    config.services.nextcloud-client.package
     obs-studio
     gimp
     popsicle
