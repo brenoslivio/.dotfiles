@@ -9,6 +9,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    lanzaboote = {
+      url = "github:nix-community/lanzaboote/v1.2.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -117,7 +122,10 @@
         quickshell-panel = import ./modules/quickshell/package.nix { inherit pkgs; };
       };
 
-      checks.${system} = { ahimsa-install = import ./tests/ahimsa-install.nix { inherit inputs system; }; } // import ./tests {
+      checks.${system} = {
+        ahimsa-install = import ./tests/ahimsa-install.nix { inherit inputs system; };
+        secure-boot = import ./tests/secure-boot.nix { inherit inputs system; };
+      } // import ./tests {
         inherit pkgs;
         home = self.homeConfigurations.brenoslivio;
         vmModules = sharedModules "ahimsa";

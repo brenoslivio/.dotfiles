@@ -384,6 +384,9 @@ def update(repo, directory, home=False):
     if choice == "later":
         print("Candidate retained. Active system and existing boot default are unchanged.")
         return
+    if not home:
+        from maintenance import check_boot
+        check_boot(path)
     # Persist intent before activation. If interrupted, status reads actual system links.
     state["activation_intent"] = {"kind": kind, "sha": sha, "path": path, "choice": choice}
     atomic_json(directory / "state.json", state)
@@ -456,11 +459,14 @@ def main():
         elif args.command == "mark-good":
             preserve_good()
         elif args.command == "rollback":
-            run("sudo", "nixos-rebuild", "switch", "--rollback", capture=False)
+            previous = maintenance.previous_system()
+            maintenance.check_boot(previous)
+            run("sudo", "nixos-rebuild", "switch", "--store-path", previous, capture=False)
         elif args.command == "rollback-good":
             path = system_status()["known_good"]
             if not path:
                 raise UpdateError("No protected known-good system exists.")
+            maintenance.check_boot(path)
             run("sudo", "nixos-rebuild", "switch", "--store-path", path, capture=False)
         else:
             repo = Path(os.environ.get("DOTFILES_REPO", str(Path.home() / ".dotfiles"))).resolve()

@@ -155,6 +155,27 @@ def home_profiles(apply):
     return protected
 
 
+def boot_check(system):
+    return Path(system) / "sw/bin/dotfiles-check-boot"
+
+
+def check_boot(system, *, privileged=False):
+    check = boot_check(system)
+    if check.is_file():
+        subprocess.run([*(() if privileged else ("sudo",)), str(check), str(system)], check=True)
+    elif boot_check("/run/current-system").is_file() or boot_check(SYSTEM).is_file():
+        raise ValueError("Target predates signed boot. Use the recovery procedure in README.md.")
+
+
+def previous_system():
+    entries = generations(SYSTEM)
+    selected = int(os.readlink(SYSTEM).split("-")[-2])
+    previous = max((x for x in entries if x < selected), default=None)
+    if previous is None:
+        raise ValueError("No previous NixOS generation.")
+    return entries[previous]
+
+
 def system_profiles(protected, apply):
     for link in (Path("/run/current-system"), Path("/run/booted-system"), SYSTEM):
         protected.add(target(link))
@@ -170,8 +191,15 @@ def system_profiles(protected, apply):
     override = any(any(efi.glob(f"LoaderEntry{name}-*")) for name in ("OneShot", "Default"))
     if override or not Path("/boot").is_mount() or not efi.is_mount():
         print("Skipping system pruning. Check the ESP mount and EFI boot overrides.", file=sys.stderr)
-    elif prune(SYSTEM, protected, apply) and apply:
-        subprocess.run([SYSTEM / "bin/switch-to-configuration", "boot"], check=True)
+    elif apply:
+        # Pruning also rewrites the ESP. Check the boot-default generation first.
+        current = target(SYSTEM)
+        if obsolete(generations(SYSTEM), current, protected):
+            check_boot(current, privileged=True)
+            if prune(SYSTEM, protected, True):
+                subprocess.run([SYSTEM / "bin/switch-to-configuration", "boot"], check=True)
+    else:
+        prune(SYSTEM, protected, False)
     if GOOD.is_symlink():
         prune(GOOD, set(), apply)
 

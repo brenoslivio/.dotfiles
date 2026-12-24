@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import maintenance
 import panel_updates
 import storage
 import update
@@ -138,3 +139,22 @@ class Safeguards(unittest.TestCase):
                 self.assertEqual(update.unmetered(), value in (2, 4))
         with patch.object(update, "run", side_effect=OSError):
             self.assertFalse(update.unmetered())
+
+    def test_preflight_failure_blocks_rollback(self):
+        with patch.object(maintenance, "boot_check") as check, patch.object(subprocess, "run") as run:
+            check.return_value.is_file.side_effect = [False, True]
+            with self.assertRaisesRegex(ValueError, "predates"):
+                maintenance.check_boot("old")
+            run.assert_not_called()
+
+    def test_generation_pruning_stops_if_signing_unavailable(self):
+        with patch.object(maintenance, "target", return_value="current"), \
+                patch.object(maintenance, "verification", return_value={}), \
+                patch.object(maintenance, "generations", return_value={i: str(i) for i in range(5)}), \
+                patch.object(maintenance, "GOOD") as good, patch.object(Path, "is_mount", return_value=True), \
+                patch.object(Path, "glob", return_value=[]), patch.object(maintenance, "prune") as prune, \
+                patch.object(maintenance, "check_boot", side_effect=ValueError("keys missing")):
+            good.is_symlink.return_value = True
+            with self.assertRaisesRegex(ValueError, "keys missing"):
+                maintenance.system_profiles(set(), True)
+            prune.assert_not_called()
