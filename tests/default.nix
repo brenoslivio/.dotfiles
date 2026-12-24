@@ -16,6 +16,13 @@ in {
     cfg = json.loads(${builtins.toJSON (builtins.toJSON {
       ports = vps.config.networking.firewall.allowedTCPPorts;
       ssh = vps.config.services.openssh.settings;
+      cloud = {
+        inherit (vps.config.services.nextcloud) https configureRedis;
+        inherit (vps.config.services.nextcloud.settings) trusted_domains trusted_proxies;
+        db = vps.config.services.nextcloud.config.dbtype;
+        listen = map (socket: { inherit (socket) addr port; })
+          vps.config.services.nginx.virtualHosts."cloud.breno.science".listen;
+      };
       interfaces = vps.config.services.media-stack.jellyfinLanInterfaces;
       requires = vps.config.systemd.services.caddy.requires;
       wants = vps.config.systemd.services.caddy.wants;
@@ -23,6 +30,11 @@ in {
         [ "jellyfin" "jellyfin-web" "seerr" "radarr" "sonarr" "lidarr" "bazarr" ];
     })})
     assert sorted(cfg['ports']) == [22, 80, 443]
+    cloud = cfg['cloud']
+    assert cloud['https'] and cloud['configureRedis'] and cloud['db'] == 'pgsql'
+    assert cloud['trusted_domains'] == ['cloud.breno.science']
+    assert cloud['trusted_proxies'] == ['127.0.0.1']
+    assert cloud['listen'] == [{'addr': '127.0.0.1', 'port': 8081}]
     assert not cfg['interfaces']
     assert not cfg['ssh']['PasswordAuthentication']
     assert not cfg['ssh']['KbdInteractiveAuthentication']

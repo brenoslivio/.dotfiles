@@ -6,6 +6,9 @@ let
     url = "https://${cfg.jellyfinDomain}";
     jellyfinPort = cfg.ports.jellyfin;
     services = [ "sshd.service" "media-stack-setup.service" "media-releases.service" "caddy.service" ]
+      ++ lib.optionals config.services.nextcloud.enable [
+        "nginx.service" "phpfpm-nextcloud.service" "redis-nextcloud.service" "postgresql.service"
+      ]
       ++ map (name: "${name}.service") (builtins.attrNames (lib.filterAttrs (_: enabled: enabled) cfg.components));
   });
   helper = pkgs.writeShellApplication {
