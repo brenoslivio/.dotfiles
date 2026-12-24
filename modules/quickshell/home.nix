@@ -74,8 +74,24 @@ in {
     Timer = { OnActiveSec = "5s"; OnUnitInactiveSec = "5min"; AccuracySec = "5s"; };
     Install.WantedBy = [ "graphical-session.target" ];
   };
+  systemd.user.services.dotfiles-prepare = {
+    Unit = {
+      Description = "Prepare a verified laptop update for manual review";
+      PartOf = [ "graphical-session.target" ];
+      Requisite = [ "graphical-session.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${updater}/bin/dotfiles-update prepare --from-panel";
+      Environment = "GIT_TERMINAL_PROMPT=0";
+      Nice = 15;
+      TimeoutStartSec = "45min";
+      NoNewPrivileges = true;
+    };
+  };
   systemd.user.services.dotfiles-update-check = {
     Unit.Description = "Refresh the desktop flake update indicator";
+    Unit.OnSuccess = [ "dotfiles-prepare.service" ];
     Service = {
       Type = "oneshot";
       ExecStart = "${pkgs.lib.getExe panel.updates} check";

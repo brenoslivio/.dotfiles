@@ -231,7 +231,10 @@ if [[ "$dry_run" == true ]]; then
 fi
 
 log "Building $host_name before installation"
-nix build --no-link "$flake_reference"
+system=$(nix build --no-link --print-out-paths "$flake_reference")
+if [[ "$host_name" == ahimsa ]]; then
+    bash "$REPOSITORY/scripts/boot-check.sh" "$system" "$target_root"
+fi
 
 log "Installing $host_name into $target_root"
 nixos-install --root "$target_root" --flake "$install_reference"

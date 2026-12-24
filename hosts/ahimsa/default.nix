@@ -1,6 +1,6 @@
 { lib, pkgs, primaryUser, ... }:
 {
-  imports = [ ./hardware.nix ./audio.nix ];
+  imports = [ ./hardware.nix ./audio.nix ./secure-boot.nix ];
 
   networking.hostName = "ahimsa";
   time.timeZone = lib.mkForce null;

@@ -1,7 +1,7 @@
 { pkgs, source, disk }:
 pkgs.writeShellApplication {
   name = "ahimsa";
-  runtimeInputs = [ pkgs.nix pkgs.util-linux pkgs.coreutils pkgs.gnugrep ];
+  runtimeInputs = [ pkgs.nix pkgs.util-linux pkgs.coreutils pkgs.gnugrep pkgs.openssl ];
   text = ''
     fail() { echo "$*" >&2; exit 2; }
     disk=${pkgs.lib.escapeShellArg disk.device}
@@ -27,11 +27,19 @@ pkgs.writeShellApplication {
     }
     check_idle
     command -v nixos-install >/dev/null || fail "Missing nixos-install"
+    # The live ISO must have a new or restored key bundle before wiping the disk.
+    check=${./boot-check.sh}
+    bash "$check" --keys-only
+    system=$(nix build --no-link --print-out-paths --no-update-lock-file "$target.toplevel")
     installer=$(nix build --no-link --print-out-paths --no-update-lock-file "$target.diskoScript")
     read -r -p "All data will be erased. Type ERASE $disk to proceed: " answer
     [[ $answer == "ERASE $disk" ]] || fail "Cancelled"
     check_idle
     "$installer" --yes-wipe-all-disks
+    if ! mountpoint -q /mnt || ! mountpoint -q /mnt/boot; then fail "Target mounts missing"; fi
+    install -d -m700 /mnt/var/lib/sbctl
+    cp -a /var/lib/sbctl/. /mnt/var/lib/sbctl/
+    bash "$check" "$system" /mnt
     exec nixos-install --root /mnt --flake "path:${source}#ahimsa"
   '';
 }

@@ -34,6 +34,7 @@ if [[ $mode == full || $mode == ahimsa ]]; then
     "${desktop_checks[@]}"
   build desktop-vm -L "$flake#checks.x86_64-linux.ahimsa-vm"
   build install-vm -L "$flake#checks.x86_64-linux.ahimsa-install"
+  build secure-boot -L "$flake#checks.x86_64-linux.secure-boot"
 fi
 if [[ $mode == full || $mode == ahimsa-vps ]]; then
   build ahimsa-vps \

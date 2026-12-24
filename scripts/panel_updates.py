@@ -176,6 +176,17 @@ def system_view(desktop):
             desktop["verified"][0], desktop["path"], "switch"):
         if active_revision() in (None, applied["sha"]):
             text = "Latest tested main already applied · a different system build is active"
+    stage = state.get("preparation", {})
+    sha, run_id, attempt = desktop["verified"]
+    expected = dict(sha=sha, path=desktop["path"], run_id=str(run_id), run_attempt=str(attempt))
+    prepared = update.reusable(STATE, state, expected)
+    if not text and not prepared and stage.get("sha") == sha:
+        phase = stage.get("phase")
+        if phase == "preparing":
+            text = "Preparing verified laptop update…"
+        elif phase in ("deferred", "failed"):
+            return {**desktop, "attention": phase == "failed",
+                    "text": f"Preparation {phase} · {stage['reason']} · run up to review"}
     if not text:
         repo = Path(os.environ.get("DOTFILES_REPO", Path.home() / ".dotfiles")).resolve()
         try:
@@ -184,7 +195,8 @@ def system_view(desktop):
             text = "Tested main available · " + str(error)
         except (OSError, subprocess.CalledProcessError):
             text = "Tested main available · checkout unavailable for updating"
-    return {**desktop, "text": text or "Tested system update ready · run up", "attention": text is None}
+    prompt = "Update prepared · run up to review" if prepared else "Tested update available · run up"
+    return {**desktop, "text": text or prompt, "attention": text is None}
 
 
 def cached():
@@ -205,7 +217,7 @@ def watch():
         while True:
             print(json.dumps(view(cached(), (RUNTIME / "checking").exists(), (RUNTIME / "manual").exists())), flush=True)
             while not any(e.name in {CACHE.name, "checking", "manual"} or e.mask & flags.Q_OVERFLOW
-                          for e in watcher.read()):
+                          or e.name == "state.json" for e in watcher.read()):
                 pass
 
 

@@ -226,6 +226,108 @@ def build_candidate(repo, sha, manifest, directory, home, host=HOST):
     return path
 
 
+def candidate(sha, manifest):
+    return {"sha": sha, "path": manifest["system_path"], "ci_url": manifest["ci_url"],
+            "run_id": manifest["run_id"], "run_attempt": manifest["run_attempt"]}
+
+
+def reusable(directory, state, expected):
+    pending = state.get("pending_system", {})
+    return (all(pending.get(k) == v for k, v in expected.items())
+            and resolved(directory / "pending-system") == expected["path"])
+
+
+def unmetered():
+    # NetworkManager's aggregate Metered property: NO or GUESS_NO.
+    try:
+        return run("busctl", "--system", "get-property", "org.freedesktop.NetworkManager",
+                   "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager",
+                   "Metered") in ("u 2", "u 4")
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def main_sha():
+    return api_json("git/ref/heads/main")["object"]["sha"]
+
+
+def evaluate_system(directory, sha):
+    # Keep our own objects and refs even if the user is working on another branch.
+    repo = directory / "source.git"
+    if not repo.exists():
+        run("git", "init", "--bare", "--initial-branch=main", str(repo))
+    git(repo, "fetch", "--no-tags", f"https://github.com/{REPOSITORY}.git",
+        "+refs/heads/main:refs/heads/main")
+    if git(repo, "rev-parse", "refs/heads/main") != sha:
+        raise UpdateError("Main changed during preparation.")
+    return run("nix", "eval", "--raw", "--no-update-lock-file", "--no-write-lock-file",
+               "--option", "allow-import-from-derivation", "false",
+               f"{source_url(repo, sha)}#nixosConfigurations.{HOST}.config.system.build.toplevel.outPath")
+
+
+def prepare(directory, *, automatic=False):
+    from storage import available, MIN_BUILD
+    state = read_state(directory)
+    if state.get("activation_intent"):
+        return
+    if automatic:
+        # The panel only hints when to check. Never authorize an update from this file.
+        indicator = json.loads((directory / "indicator.json").read_text())
+        hint = indicator.get("system", {})
+        if indicator.get("error") or not hint.get("verified"):
+            return
+        sha, run_id, attempt = hint["verified"]
+        hinted = dict(sha=sha, path=hint["path"], run_id=str(run_id), run_attempt=str(attempt))
+        status = system_status()
+        if (hinted["path"] in (status["active"], status["boot_default"])
+                or reusable(directory, state, hinted)):
+            return
+        last = state.get("preparation", {})
+        if last.get("sha") == sha and last.get("retry_after", 0) > time.time():
+            return
+    else:
+        sha = main_sha()
+
+    def report(phase, reason="", retry_after=0):
+        state["preparation"] = dict(sha=sha, phase=phase, reason=reason, retry_after=retry_after)
+        atomic_json(directory / "state.json", state)
+        print(f"{phase}: {reason or sha}", flush=True)
+
+    if not unmetered():
+        return report("deferred", "Waiting for an unmetered connection")
+    if available() < MIN_BUILD:
+        return report("deferred", "Less than 15 GiB available")
+    staging = directory / "building-system"
+    try:
+        report("preparing")
+        manifest = evidence(sha)
+        expected = candidate(sha, manifest)
+        path = expected["path"]
+        if reusable(directory, state, expected):
+            return report("prepared")
+        if evaluate_system(directory, sha) != path:
+            raise UpdateError("Local evaluation differs from CI.")
+        if not unmetered() or available() < MIN_BUILD:
+            return report("deferred", "Check network and free space")
+        # A store path only permits substitution. No compilation or activation here.
+        run("nix", "build", "--out-link", str(staging), path, capture=False)
+        if resolved(staging) != path or main_sha() != sha or candidate(sha, evidence(sha)) != expected:
+            raise UpdateError("Candidate or CI changed during preparation.")
+        run("nix-store", "--add-root", str(directory / "pending-system"), "--indirect", "--realise", path)
+        state["pending_system"] = dict(expected, prepared_at=int(time.time()))
+        notify = state.get("last_notified") != sha
+        state["last_notified"] = sha
+        report("prepared")
+    except (UpdateError, subprocess.SubprocessError, OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
+        message = str(err) if isinstance(err, UpdateError) else "Check the preparation service log or run up"
+        report("failed", message, max(time.time() + 1800, getattr(err, "retry_after", 0)))
+        raise
+    finally:
+        staging.unlink(missing_ok=True)
+    if notify:
+        subprocess.run(["notify-send", "NixOS update prepared", "Run up to review changes before activation."])
+
+
 def activation_choice(home=False):
     choices = {"1": "switch", "2": "later"} if home else {"1": "switch", "2": "boot", "3": "later"}
     print("1) Apply now  2) Later" if home else "1) Apply now  2) Next boot  3) Later")
@@ -248,10 +350,20 @@ def update(repo, directory, home=False):
     clean_checkout(repo)
     if git(repo, "rev-parse", "HEAD") != sha:
         raise UpdateError("Checkout changed during the update; retry from clean main.")
-    path = build_candidate(repo, sha, manifest, directory, home)
     state = read_state(directory)
     kind = "home" if home else "system"
-    state[f"pending_{kind}"] = {"sha": sha, "path": path, "ci_url": manifest["ci_url"]}
+    if home:
+        path = build_candidate(repo, sha, manifest, directory, True)
+        state["pending_home"] = {"sha": sha, "path": path, "ci_url": manifest["ci_url"]}
+    else:
+        expected = candidate(sha, manifest)
+        if reusable(directory, state, expected):
+            path = expected["path"]
+            print("Using the locally verified, prepared system.")
+        else:
+            path = build_candidate(repo, sha, manifest, directory, False)
+            state["pending_system"] = expected
+        state.pop("preparation", None)
     atomic_json(directory / "state.json", state)
     status = system_status()
     print(json.dumps(status, indent=2))
@@ -272,6 +384,9 @@ def update(repo, directory, home=False):
     if choice == "later":
         print("Candidate retained. Active system and existing boot default are unchanged.")
         return
+    if not home:
+        from maintenance import check_boot
+        check_boot(path)
     # Persist intent before activation. If interrupted, status reads actual system links.
     state["activation_intent"] = {"kind": kind, "sha": sha, "path": path, "choice": choice}
     atomic_json(directory / "state.json", state)
@@ -303,8 +418,11 @@ def system_label(path, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["up", "home", "up-vps", "status-vps", "confirm-vps", "rollback-vps", "status", "mark-good", "rollback", "rollback-good"], nargs="?", default="up")
+    parser.add_argument("command", choices=["prepare", "up", "home", "up-vps", "status-vps", "confirm-vps", "rollback-vps", "status", "mark-good", "rollback", "rollback-good"], nargs="?", default="up")
+    parser.add_argument("--from-panel", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.from_panel and args.command != "prepare":
+        parser.error("--from-panel is only for preparation")
     if socket.gethostname() != HOST:
         raise UpdateError(f"This updater supports {HOST} only.")
     if os.geteuid() == 0:
@@ -314,6 +432,14 @@ def main():
     directory = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "dotfiles"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     import maintenance
+    if args.command == "status":
+        # Inspection must remain available during lengthy transfers.
+        verification = maintenance.verification()
+        if "seconds" in verification:
+            hours, seconds = divmod(verification["seconds"], 3600)
+            verification = {"candidate": verification["candidate"], "progress": f"{hours}h {seconds // 60:02d}m / 24h"}
+        print(json.dumps({**read_state(directory), **system_status(), "verification": verification}, indent=2))
+        return
     with (directory / "update.lock").open("w") as lock, maintenance.maintenance_lock():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -328,22 +454,19 @@ def main():
             import vps_update
             repo = Path(os.environ.get("DOTFILES_REPO", str(Path.home() / ".dotfiles"))).resolve()
             vps_update.dispatch(args.command, repo, directory / "ahimsa-vps")
-        elif args.command == "status":
-            verification = maintenance.verification()
-            if "seconds" in verification:
-                hours, seconds = divmod(verification["seconds"], 3600)
-                verification = {"candidate": verification["candidate"],
-                                "progress": f"{hours}h {seconds // 60:02d}m / 24h"}
-            print(json.dumps({**read_state(directory), **system_status(),
-                              "verification": verification}, indent=2))
+        elif args.command == "prepare":
+            prepare(directory, automatic=args.from_panel)
         elif args.command == "mark-good":
             preserve_good()
         elif args.command == "rollback":
-            run("sudo", "nixos-rebuild", "switch", "--rollback", capture=False)
+            previous = maintenance.previous_system()
+            maintenance.check_boot(previous)
+            run("sudo", "nixos-rebuild", "switch", "--store-path", previous, capture=False)
         elif args.command == "rollback-good":
             path = system_status()["known_good"]
             if not path:
                 raise UpdateError("No protected known-good system exists.")
+            maintenance.check_boot(path)
             run("sudo", "nixos-rebuild", "switch", "--store-path", path, capture=False)
         else:
             repo = Path(os.environ.get("DOTFILES_REPO", str(Path.home() / ".dotfiles"))).resolve()
