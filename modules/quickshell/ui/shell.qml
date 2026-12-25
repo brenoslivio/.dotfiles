@@ -39,6 +39,7 @@ ShellRoot {
     property bool barVisible: true
     NotificationHub {
         id: notices
+        preparedRevision: root.updates.preparedRevision ?? ""
         focusSession: root.tracking.active ?? null
         now: root.focusNow
         barVisible: root.barVisible

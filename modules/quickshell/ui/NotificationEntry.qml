@@ -10,6 +10,7 @@ Scope {
     property bool unread: false
     property bool isTransient: false
     property bool criticalBattery: false
+    readonly property string updateRevision: notice?.hints["x-dotfiles-update"] ?? ""
     property string app: ""
     property string website: ""
     property string desktopId: ""

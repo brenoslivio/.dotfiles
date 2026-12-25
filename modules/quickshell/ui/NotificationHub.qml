@@ -9,11 +9,14 @@ Scope {
     required property var focusSession
     required property double now
     required property bool barVisible
+    property string preparedRevision: ""
     property var entries: []
     property var centerScreen: null
     readonly property var history: entries.filter(e => !e.isTransient)
     readonly property int unreadCount: history.filter(e => e.unread).length
-    readonly property var banners: entries.filter(e => e.banner && (!quiet || e.criticalBattery))
+    // Reading the notification center or entering quiet mode only pauses the update banner.
+    readonly property var banners: entries.filter(e =>
+        (e.updateRevision ? !centerScreen : e.banner) && (!quiet || e.criticalBattery))
     readonly property bool focusing: focusAt(now)
     property bool manual: false
     readonly property bool quiet: manual || focusing
@@ -41,6 +44,11 @@ Scope {
     }
     function clearHistory() { for (const entry of history.slice()) entry.dismiss() }
 
+    onPreparedRevisionChanged: {
+        for (const e of entries.slice()) {
+            if (e.updateRevision && e.updateRevision !== preparedRevision) e.dismiss()
+        }
+    }
     onCenterScreenChanged: {
         if (centerScreen) for (const e of entries) { e.unread = false; e.hideBanner() }
     }
