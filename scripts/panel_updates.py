@@ -176,27 +176,33 @@ def system_view(desktop):
             desktop["verified"][0], desktop["path"], "switch"):
         if active_revision() in (None, applied["sha"]):
             text = "Latest tested main already applied · a different system build is active"
+    if text:
+        return {**desktop, "text": text, "attention": False}
     stage = state.get("preparation", {})
     sha, run_id, attempt = desktop["verified"]
     expected = dict(sha=sha, path=desktop["path"], run_id=str(run_id), run_attempt=str(attempt))
     prepared = update.reusable(STATE, state, expected)
-    if not text and not prepared and stage.get("sha") == sha:
+    if not prepared and stage.get("sha") == sha:
         phase = stage.get("phase")
         if phase == "preparing":
-            text = "Preparing verified laptop update…"
+            return {**desktop, "text": "Preparing verified laptop update…", "attention": False}
         elif phase in ("deferred", "failed"):
             return {**desktop, "attention": phase == "failed",
                     "text": f"Preparation {phase} · {stage['reason']} · run up to review"}
-    if not text:
-        repo = Path(os.environ.get("DOTFILES_REPO", Path.home() / ".dotfiles")).resolve()
-        try:
-            update.clean_checkout(repo)
-        except update.UpdateError as error:
-            text = "Tested main available · " + str(error)
-        except (OSError, subprocess.CalledProcessError):
-            text = "Tested main available · checkout unavailable for updating"
-    prompt = "Update prepared · run up to review" if prepared else "Tested update available · run up"
-    return {**desktop, "text": text or prompt, "attention": text is None}
+
+    # Preparation uses an isolated checkout. A local branch can block up without
+    # changing whether the verified system is ready for review.
+    title = "Update prepared" if prepared else "Tested update available"
+    warning = ""
+    try:
+        update.clean_checkout(Path(os.environ.get("DOTFILES_REPO", Path.home() / ".dotfiles")).resolve())
+    except update.UpdateError as error:
+        warning = str(error)
+    except (OSError, subprocess.CalledProcessError):
+        warning = "checkout unavailable for updating"
+    prompt = warning or ("run up to review" if prepared else "run up")
+    return {**desktop, "text": f"{title} · {prompt}", "attention": prepared or not warning,
+            "preparedRevision": sha if prepared else ""}
 
 
 def cached():
@@ -270,7 +276,8 @@ def view(data, checking, manual):
         lines.append(datetime.fromtimestamp(data["checked"]).strftime("Last checked %a %d %b · %H:%M"))
     elif not lines:
         lines.append("Click to check for updates")
-    return {"text": "●", "tooltip": "\n".join(lines), "class": classes}
+    return {"text": "●", "tooltip": "\n".join(lines), "class": classes,
+            "preparedRevision": desktop.get("preparedRevision", "")}
 
 
 def links(data):

@@ -24,6 +24,8 @@ ShellRoot {
         }
         function toggleDnd(): void { hub.toggleManual() }
         function toggleCenter(): void { hub.toggleCenter(Quickshell.screens[0]) }
+        function prepare(revision: string): void { hub.preparedRevision = revision }
+        function dismissLatest(): void { hub.history[0].dismiss() }
         function hideBar(): void { hub.barVisible = false }
         function invokeFirst(): void { hub.history[0].notice.actions[0].invoke() }
         function openLatest(): void { hub.history[0].open() }

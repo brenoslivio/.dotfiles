@@ -53,6 +53,38 @@ expect() {
 }
 
 start_panel
+call prepare first
+notify-send -t 0 -h string:x-dotfiles-update:first 'NixOS update prepared'
+expect 1,1,1
+sleep 7
+expect 1,1,1
+call toggleCenter
+expect 1,0,0
+call toggleCenter
+expect 1,0,1
+call toggleDnd
+expect 1,0,0
+call toggleDnd
+expect 1,0,1
+call dismissLatest
+call prepare first
+expect 0,0,0
+
+# An update arriving during focus waits until focus ends. Clearing a stale
+# revision must leave unrelated notifications alone.
+call focus running 0
+call prepare second
+notify-send -t 0 -h string:x-dotfiles-update:second 'NixOS update prepared'
+expect 1,1,0
+call focus paused 0
+expect 1,1,1
+notify-send -t 0 Reminder
+expect 2,2,2
+call prepare ""
+expect 1,1,1
+call clear
+expect 0,0,0
+
 id=$(notify-send -p -a Brave -t 0 'Sample subject' $'mail.example.org\n\nFirst preview line\nSecond preview line')
 expect 1,1,1
 test "$(call latestText)" = '["mail.example.org","Sample subject","First preview line\nSecond preview line"]'

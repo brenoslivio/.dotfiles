@@ -325,7 +325,8 @@ def prepare(directory, *, automatic=False):
     finally:
         staging.unlink(missing_ok=True)
     if notify:
-        subprocess.run(["notify-send", "NixOS update prepared", "Run up to review changes before activation."])
+        subprocess.run(["notify-send", "-t", "0", "-h", f"string:x-dotfiles-update:{sha}",
+                        "NixOS update prepared", "Run up to review changes before activation."])
 
 
 def activation_choice(home=False):

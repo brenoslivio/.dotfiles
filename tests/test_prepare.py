@@ -61,7 +61,25 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(self.command.call_count, 2)
         self.evaluate.assert_called_once_with(self.directory, SHA)
         self.notify.assert_called_once()
-        self.assertEqual(self.notify.call_args.args[0][0], "notify-send")
+        self.assertEqual(self.notify.call_args.args[0][:5],
+                         ["notify-send", "-t", "0", "-h", f"string:x-dotfiles-update:{SHA}"])
+
+    def test_prepared_badge_survives_checkout_warnings_until_applied_or_scheduled(self):
+        update.prepare(self.directory, automatic=True)
+        data = {"system": self.hint, "pull_requests": [{"pr": 1, "attention": False}]}
+        for warning in ("", "Switch to main before updating.", "Commit or remove local changes."):
+            with self.subTest(warning=warning), patch.object(
+                    update, "clean_checkout", side_effect=update.UpdateError(warning) if warning else None):
+                panel = panel_updates.view(data, False, False)
+                self.assertEqual(panel["class"], ["attention"])
+                self.assertEqual(panel["preparedRevision"], SHA)
+                self.assertIn("Update prepared", panel["tooltip"])
+                self.assertIn(warning or "run up", panel["tooltip"])
+        for key in ("active", "boot_default"):
+            with self.subTest(key=key), patch.object(update, "system_status", return_value={key: self.path}):
+                panel = panel_updates.view(data, False, False)
+                self.assertEqual(panel["preparedRevision"], "")
+                self.assertEqual(panel["class"], ["pending"])
 
     def test_up_checks_fresh_evidence_without_building_again(self):
         update.prepare(self.directory)
@@ -75,6 +93,11 @@ class PreparationTests(unittest.TestCase):
             commands.assert_called_once_with("sudo", self.path + "/bin/switch-to-configuration",
                                              "dry-activate", capture=False)
             self.assertEqual(self.state()["pending_system"]["choice"], "later")
+        panel = panel_updates.view({"system": self.hint}, False, False)
+        self.assertEqual(panel["preparedRevision"], SHA)
+        self.assertEqual(panel["class"], ["attention"])
+        update.prepare(self.directory, automatic=True)
+        self.notify.assert_called_once()
 
     def test_renewed_attempt_or_missing_root_requires_verification(self):
         update.prepare(self.directory)
