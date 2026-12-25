@@ -1,6 +1,6 @@
 # NixOS dotfiles
 
-One [flake](flake.nix) for [ahimsa](hosts/ahimsa), an AMD laptop running Hyprland, Quickshell and Home Manager, and [ahimsa-vps](hosts/ahimsa-vps), a media server, LaTeX editor and private Nix cache.
+One [flake](flake.nix) for [ahimsa](hosts/ahimsa), an AMD laptop running Hyprland, Quickshell and Home Manager, and [ahimsa-vps](hosts/ahimsa-vps), a media server, Nextcloud host, LaTeX editor and private Nix cache.
 
 ![Quickshell panel on ahimsa](assets/previews/quickshell-panel.png)
 
@@ -77,7 +77,13 @@ nix run .#ahimsa-vps -- --install "$NEW" --wipe /dev/vda --vpn-config "$HOME/.co
 ssh "root@$NEW" 'dotfiles-vps-control health'
 ```
 
-Update `config/vps-known-hosts`, VPS addresses in the updater, deployment workflow and tests, plus media, latex and cache DNS before resuming deployments. Automatic backups in `/var/backups/media-stack/` cover state and lyrics. Manual `up-vps` also saves a verified laptop copy. Back up audio and video separately.
+Update `config/vps-known-hosts`, VPS addresses in the updater, deployment workflow and tests, plus media, cloud, latex and cache DNS before resuming deployments. Automatic backups in `/var/backups/media-stack/` cover state and lyrics. Manual `up-vps` also saves a verified laptop copy. Back up audio and video separately.
+
+On a fresh [Nextcloud](https://cloud.breno.science) installation, run `nextcloud-occ user:add --group=admin breno` as root on the VPS and enter a new password at the prompt. Back up `/var/lib/nextcloud` and the PostgreSQL database `nextcloud` together. The media backups exclude both.
+
+For [end-to-end encryption](https://github.com/nextcloud/end_to_end_encryption/blob/main/doc/user.md), connect the desktop client to `https://cloud.breno.science` with classic sync in `~/Nextcloud`. Set up encryption in the client, save the recovery phrase offline and keep browser decryption and debugging off. Use the same phrase on new devices. Resetting keys can make existing files inaccessible.
+
+Create an empty subfolder, wait for sync, then right-click it in the client's folder list and choose **Encrypt**. Verify the lock and test a disposable file before copying anything private. The sync root remains unencrypted. Keep originals until recovery and independent backups are verified. Ahimsa preserves existing ignore rules and adds [development exclusions](modules/nextcloud.nix) at client startup.
 
 </details>
 

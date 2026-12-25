@@ -3,6 +3,7 @@
   imports = [
     ./deployment.nix
     ../../system/services/nix-cache.nix
+    ../../system/services/nextcloud.nix
     ../../system/services/ayakaleaf.nix
     ../../system/services/media-stack.nix
     ../../system/services/public-playback.nix

@@ -25,6 +25,25 @@ assert not (units / "swaync.service").exists()
 assert (units / "battery-alert.timer").exists()
 assert (units / "wayland-session@hyprland.desktop.target.wants/quickshell-panel.service").exists()
 assert not (units / "waybar.service").exists()
+client = ConfigParser(interpolation=None)
+client.read(units / "graphical-session.target.wants/nextcloud-client.service")
+assert client["Service"]["ExecStart"].endswith("/bin/nextcloud --background")
+with tempfile.TemporaryDirectory() as home:
+    def merge_exclusions():
+        subprocess.run([client["Service"]["ExecStartPre"]], check=True, env={"HOME": home})
+
+    rules = Path(home) / ".config/Nextcloud/sync-exclude.lst"
+    merge_exclusions()
+    assert "*.part" in rules.read_text().splitlines()
+    rules.write_text("custom-pattern\n].git/\n.venv/\n")
+    rules.chmod(0o444)
+    merge_exclusions()
+    expected = ["custom-pattern", ".git/", ".venv/", "venv/", "node_modules/",
+                "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".direnv/", "result"]
+    assert rules.read_text().splitlines() == expected
+    merge_exclusions()
+    assert rules.read_text().splitlines() == expected
+
 icons = ConfigParser(interpolation=None)
 icons.read(units / "graphical-session.target.wants/nemo-folder-icons.service")
 assert icons["Unit"]["After"] == "graphical-session.target"

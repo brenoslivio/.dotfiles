@@ -27,6 +27,7 @@ vps.pkgs.testers.runNixOSTest {
     services.media-stack.vpn.enable = lib.mkForce false;
     nix.gc.automatic = lib.mkForce false;
     services.caddy.virtualHosts."media.breno.science".extraConfig = lib.mkBefore "tls internal";
+    services.caddy.virtualHosts."cloud.breno.science".extraConfig = lib.mkBefore "tls internal";
     services.media-stack.comet.enable = lib.mkForce false;
     services.media-stack.earlyPlaybackPilot = true;
     # Avoid external indexers/providers; exercise Jellyfin's real local API.
@@ -55,6 +56,25 @@ vps.pkgs.testers.runNixOSTest {
     machine.succeed("dotfiles-vps-control status | jq -e '.host == \"ahimsa-vps\"'")
     machine.succeed("dotfiles-vps-control health | jq -e '.server_id'")
     machine.wait_for_unit("dotfiles-vps-recovery.timer")
+
+    with subtest("Nextcloud HTTPS and authenticated WebDAV"):
+        for service in ["postgresql", "redis-nextcloud", "nginx", "phpfpm-nextcloud"]:
+            machine.wait_for_unit(service + ".service")
+        machine.wait_for_unit("nextcloud-cron.timer")
+        cloud = "curl -sS --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt --resolve cloud.breno.science:443:127.0.0.1 https://cloud.breno.science"
+        machine.wait_until_succeeds(cloud + "/status.php -f | jq -e '.installed and (.maintenance == false) and (.needsDbUpgrade == false)'")
+        machine.succeed("OC_PASS=vm-only-password nextcloud-occ user:add --password-from-env --group=admin breno")
+        machine.succeed("nextcloud-occ app:list --output=json | jq -e '.enabled.end_to_end_encryption'")
+        capabilities = json.loads(machine.succeed(
+            cloud + "/ocs/v2.php/cloud/capabilities?format=json -fu breno:vm-only-password -H 'OCS-APIRequest: true'"
+        ))["ocs"]["data"]["capabilities"]["end-to-end-encryption"]
+        assert capabilities["enabled"] and not capabilities["keys-exist"]
+        dav = cloud + "/remote.php/dav/files/breno/"
+        assert machine.succeed(dav + " -o /dev/null -w '%{http_code}' -X PROPFIND").strip() == "401"
+        file_url = dav + "test.txt -fu breno:vm-only-password"
+        machine.succeed(file_url + " -X PUT --data-binary nextcloud-test")
+        assert machine.succeed(file_url) == "nextcloud-test"
+        machine.succeed(file_url + " -X DELETE")
 
     # Exercise the installed plugin, exporter credentials and public Caddy routes.
     machine.succeed("systemctl start public-playback-stats.service public-playback-recent.service")

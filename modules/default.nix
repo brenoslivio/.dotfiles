@@ -36,6 +36,7 @@ in
     ./hypr/hypr.nix
     ./kdeconnect/kdeconnect.nix
     ./nemo/nemo.nix
+    ./nextcloud.nix
     ./rofi/rofi.nix
     ./shell/shell.nix
     ./quickshell/battery.nix
