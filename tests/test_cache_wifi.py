@@ -48,6 +48,35 @@ class Network(unittest.TestCase):
 
 
 class Caching(unittest.TestCase):
+    @staticmethod
+    def archive(payload):
+        file = io.BytesIO()
+        with tarfile.open(fileobj=file, mode="w|") as tar:
+            item = tarfile.TarInfo("a" * 32 + ".narinfo")
+            item.size = len(payload)
+            tar.addfile(item, io.BytesIO(payload))
+        return file.getvalue()
+
+    def test_unpack_each_tar_record_alignment(self):
+        # With 18 data blocks the first end marker finishes a record and
+        # the second marker starts a whole new record of zeroes.
+        for blocks in range(1, tarfile.RECORDSIZE // tarfile.BLOCKSIZE + 1):
+            with self.subTest(blocks=blocks), tempfile.TemporaryDirectory() as d:
+                payload = b"x" * (blocks * tarfile.BLOCKSIZE - 1)
+                cache.unpack(io.BytesIO(self.archive(payload)), Path(d))
+                self.assertEqual((Path(d) / ("a" * 32 + ".narinfo")).read_bytes(), payload)
+
+    def test_unpack_rejects_corrupt_end_markers_and_trailing_data(self):
+        data = self.archive(b"x")
+        for pos in (2 * tarfile.BLOCKSIZE, 3 * tarfile.BLOCKSIZE, len(data) - 1):
+            with self.subTest(pos=pos), tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(ValueError):
+                    cache.unpack(io.BytesIO(data[:pos] + b"x" + data[pos + 1:]), Path(d))
+        for invalid in (data[:-1], data + b"x", data + bytes(tarfile.RECORDSIZE), data + data):
+            with self.subTest(size=len(invalid)), tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(ValueError):
+                    cache.unpack(io.BytesIO(invalid), Path(d))
+
     def test_fork_and_wrong_revision(self):
         pr = dict(merged_at="today", merge_commit_sha="abc", base={"ref": "main"},
                   head={"repo": {"full_name": cache.update.REPOSITORY}}, user={"id": 26483295})

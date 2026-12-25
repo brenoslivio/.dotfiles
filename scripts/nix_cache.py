@@ -73,10 +73,20 @@ def pack(folder, host, destination):
     note(f"Encrypted {host} cache artifact: {destination.stat().st_size / 2**20:.1f} MiB.")
 
 
+class CacheEntry(tarfile.TarInfo):
+    @classmethod
+    def fromtarfile(cls, tar):
+        # TarFile.next otherwise treats a malformed header after an entry as EOF.
+        try:
+            return super().fromtarfile(tar)
+        except tarfile.InvalidHeaderError as error:
+            raise ValueError("Invalid cache archive header") from error
+
+
 def unpack(stream, folder):
     total = 0
     (folder / 'nar').mkdir()
-    with tarfile.open(fileobj=stream, mode="r|") as tar:
+    with tarfile.open(fileobj=stream, mode="r|", tarinfo=CacheEntry) as tar:
         for i, entry in enumerate(tar):
             total += entry.size
             if (i >= 8000 or total > 6 * GIB or not entry.isfile() or entry.size <= 0
@@ -84,8 +94,12 @@ def unpack(stream, folder):
                 raise ValueError("Unexpected cache archive entry")
             with (folder / entry.name).open("xb") as dest:
                 shutil.copyfileobj(tar.extractfile(entry), dest)
-    if stream.read(1):
-        raise ValueError("Trailing data")
+        # Iteration consumed the first zero block. Read the second and the exact
+        # record padding emitted by pack() through tarfile's read-ahead buffer.
+        padding = -(tar.offset + 2 * tarfile.BLOCKSIZE) % tarfile.RECORDSIZE
+        remaining = tarfile.BLOCKSIZE + padding
+        if tar.fileobj.read(remaining + 1) != bytes(remaining):
+            raise ValueError("Invalid cache archive padding or trailing data")
 
 
 def derivation_paths(drvs):

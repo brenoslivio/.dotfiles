@@ -105,7 +105,8 @@ in {
       networking.hostName = "ahimsa";
       boot.loader.systemd-boot.enable = lib.mkForce false;
       boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
-      virtualisation = { memorySize = 4096; cores = 2; };
+      # Leave room for the home profile and rootless Podman's first database transaction.
+      virtualisation = { memorySize = 4096; cores = 2; diskSize = 4096; };
       users.users.brenoslivio.password = "test-only";
       # Existing folders used to trigger a GVfs write before the user logged in.
       systemd.tmpfiles.rules = [ "d /home/brenoslivio/Documents 0755 brenoslivio users -" ];
